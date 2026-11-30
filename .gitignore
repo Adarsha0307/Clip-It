@@ -1,0 +1,28 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Data
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend
+node_modules/
+dist/
+
+# Media / editor
+*.mp4
+*.wav
+*.webm
+.vscode/
+.idea/
+*.tsbuildinfo

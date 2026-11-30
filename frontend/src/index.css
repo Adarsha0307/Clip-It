@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+/* Self-hosted (no Google Fonts request: nothing about the user leaves our machine). OFL licence in /fonts. */
+@font-face {
+  font-family: "Noto Sans";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/NotoSans-Bold.ttf") format("truetype");
+}
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Nirmala UI", sans-serif;
+  --font-display: "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+
+  /* creator pink (primary) + engagement orange (accent); 600+ shades pass 4.5:1 on white */
+  --color-brand-50: #fdf2f8;
+  --color-brand-100: #fce7f3;
+  --color-brand-200: #fbcfe8;
+  --color-brand-500: #ec4899;
+  --color-brand-600: #db2777;
+  --color-brand-700: #be185d;
+  --color-brand-800: #9d174d;
+  --color-accent-500: #f97316;
+  --color-accent-600: #ea580c;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-slate-50 font-sans text-base leading-relaxed text-slate-900 antialiased;
+  }
+  h1, h2, h3 {
+    @apply font-display tracking-tight text-slate-900;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-600;
+  }
+  button, [role="button"], a, label[for], summary, select {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

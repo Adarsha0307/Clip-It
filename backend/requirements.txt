@@ -1,0 +1,23 @@
+# Pinned direct dependencies (Python 3.11). All free and open source.
+fastapi==0.165.0          # MIT
+uvicorn==0.54.0           # BSD-3
+python-multipart==0.0.34  # Apache-2.0 (file uploads)
+pydantic==2.14.4          # MIT
+pydantic-settings==2.16.3 # MIT (.env -> config.py)
+bcrypt==5.0.0             # Apache-2.0
+PyJWT==2.15.1             # MIT
+httpx==0.29.0             # BSD-3 (Ollama, Pexels, Razorpay HTTP; also TestClient)
+faster-whisper==1.2.1     # MIT
+ctranslate2==4.9.1        # MIT
+av==18.1.1                # BSD-3 (faster-whisper audio decode)
+pytest==9.2.0             # MIT
+
+# CREATE mode optional TTS (approved by the owner on 2026-11-28). CPU only, no PyTorch.
+kokoro-onnx==0.6.1        # MIT (model files: Apache-2.0, downloaded to D:\models\kokoro)
+phonemizer==3.6.0         # GPL-3.0 (text -> phonemes)
+espeakng-loader==0.2.4    # MIT wrapper; bundles espeak-ng (GPL-3.0)
+
+# CUDA runtime for faster-whisper on GPU. Free, redistributable, NOT open source
+# (NVIDIA proprietary licence). Approved by the owner on 2026-11-28. app/gpu.py registers their DLL dirs.
+nvidia-cublas-cu12==12.9.2.10 ; sys_platform == "win32"
+nvidia-cudnn-cu12==9.28.1.4   ; sys_platform == "win32"
