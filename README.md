@@ -4,7 +4,6 @@
 captioned vertical clips, or turn a script into a finished Short in one click. No cloud AI, no paid APIs.
 
 | | |
-|---|---|
 | **Clip** | Upload a long video → fix the transcript → pick or adjust 3 AI-suggested moments → download 1080x1920 clips with word-by-word captions (Devanagari or Roman Hinglish). |
 | **Create** | Paste a script (or type a topic) → AI voice, animated title graphics and captions are made automatically → edit anything → download the Short. |
 
