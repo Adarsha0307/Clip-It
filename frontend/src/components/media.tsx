@@ -37,11 +37,27 @@ export interface RangePlayerHandle {
   currentTime: () => number;
 }
 
-/** Source video player that can play just a [start, end] range (clip previews, transcript lines). */
-export const RangePlayer = forwardRef<RangePlayerHandle, { src: string; className?: string }>(function RangePlayer({ src, className = "" }, ref) {
+export type Framing = "fit" | "left" | "center" | "right";
+
+/** Where the kept 9:16 area sits on the player, in % of the player box (16:9, video letterboxed inside). */
+function cropBox(framing: Framing, vw: number, vh: number) {
+  if (framing === "fit" || !vw || !vh) return null;
+  const src = vw / vh, box = 16 / 9;
+  const cw = src >= box ? 100 : (src / box) * 100;   // displayed picture inside the player
+  const ch = src >= box ? (box / src) * 100 : 100;
+  const f = Math.min(1, 9 / 16 / src);               // share of the picture width a 9:16 crop keeps
+  const off = framing === "left" ? 0 : framing === "center" ? (1 - f) / 2 : 1 - f;
+  return { left: (100 - cw) / 2 + off * cw, top: (100 - ch) / 2, width: f * cw, height: ch };
+}
+
+/** Source video player that can play just a [start, end] range (clip previews, transcript lines).
+ * With `crop`, a box shows which part of the frame a Left/Center/Right clip keeps. */
+export const RangePlayer = forwardRef<RangePlayerHandle, { src: string; className?: string; crop?: Framing }>(function RangePlayer({ src, className = "", crop = "fit" }, ref) {
   const video = useRef<HTMLVideoElement>(null);
   const stopAt = useRef<number | null>(null);
   const [failed, setFailed] = useState(false);
+  const [dims, setDims] = useState<[number, number]>([0, 0]);
+  const box = cropBox(crop, dims[0], dims[1]);
   useImperativeHandle(ref, () => ({
     play(start, end) {
       const v = video.current;
@@ -58,12 +74,14 @@ export const RangePlayer = forwardRef<RangePlayerHandle, { src: string; classNam
     </div>;
   }
   return (
+    <div className="relative overflow-hidden rounded-2xl">
     <video
       ref={video}
       src={src}
       controls
       playsInline
       preload="metadata"
+      onLoadedMetadata={(e) => setDims([e.currentTarget.videoWidth, e.currentTarget.videoHeight])}
       onError={() => setFailed(true)}
       onTimeUpdate={(e) => {
         const v = e.currentTarget;
@@ -76,9 +94,18 @@ export const RangePlayer = forwardRef<RangePlayerHandle, { src: string; classNam
         // user scrubbing far outside the range cancels the auto-stop
         if (stopAt.current !== null && Math.abs(e.currentTarget.currentTime - stopAt.current) > 120) stopAt.current = null;
       }}
-      className={`aspect-video w-full rounded-2xl bg-black ${className}`}
+      className={`block aspect-video w-full bg-black ${className}`}
       aria-label="Source video"
     />
+    {box && (
+      // dim what the clip will cut away; the bright box is the 9:16 part that is kept
+      <div aria-hidden="true" className="pointer-events-none absolute rounded-md border-2 border-yellow-300 transition-all duration-200"
+        style={{ left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%`,
+                 boxShadow: "0 0 0 9999px rgba(0,0,0,0.55)" }}>
+        <span className="absolute left-1 top-1 rounded bg-yellow-300 px-1.5 text-[11px] font-bold text-slate-900">9:16</span>
+      </div>
+    )}
+    </div>
   );
 });
 

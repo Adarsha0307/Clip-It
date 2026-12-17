@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from . import credits
+from . import credits, limits
 from .config import get_settings
 from .db import db_dep
 from .media import MediaError, probe
@@ -19,10 +19,12 @@ router = APIRouter()
 
 ALLOWED_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 CHUNK = 1024 * 1024
+STILL_FPS = 5
 PUBLIC_RESULT_KEYS = {"language", "duration", "word_count", "segment_count", "model", "device", "transcribe_seconds",
                       "caption_script", "translit_method", "render_seconds",
-                      "attribution", "source", "voice", "warning", "cuts"}
-PUBLIC_CLIP_KEYS = {"start", "end", "duration", "title", "encoder", "render_seconds", "size_bytes"}
+                      "attribution", "source", "voice", "warning", "cuts", "visuals_mode", "headlines",
+                      "headline_method"}
+PUBLIC_CLIP_KEYS = {"start", "end", "duration", "title", "encoder", "render_seconds", "size_bytes", "framing"}
 
 
 def job_dir(job_id: int) -> Path:
@@ -41,6 +43,9 @@ def serialize(row: sqlite3.Row) -> dict:
         "source_name": params.get("source_name"),
         "duration": params.get("duration"),
         "credits": params.get("credits"),
+        "width": params.get("width"),
+        "height": params.get("height"),
+        "still_video": params.get("still_video", False),
         "parent_id": row["parent_id"],
         "result": _public_result(row["id"], result),
         "created_at": row["created_at"],
@@ -73,6 +78,7 @@ async def upload(
     conn: sqlite3.Connection = Depends(db_dep),
 ):
     s = get_settings()
+    limits.check_can_queue(conn, user["id"], upload=True)  # fail fast, before receiving a large file
     max_bytes = s.max_upload_mb * 1024 * 1024
     declared = int(request.headers.get("content-length") or 0)
     if declared > max_bytes + CHUNK:  # multipart overhead allowance
@@ -106,11 +112,14 @@ async def upload(
         source_name = Path(file.filename or "video").name[:200]
         conn.execute("BEGIN IMMEDIATE")  # check + insert atomically so parallel uploads can't overspend
         try:
+            limits.check_can_queue(conn, user["id"], upload=True)  # again, atomically with the insert
             have = credits.available(conn, user["id"])
             if have < cost:
                 raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, f"Not enough credits: this video needs {cost}, you have {have}")
             params = {"source_name": source_name, "duration": round(info.duration, 2), "credits": cost,
-                      "width": info.width, "height": info.height, "size_bytes": size}
+                      "width": info.width, "height": info.height, "size_bytes": size,
+                      # under 5 fps = a still picture or black screen (e.g. a voice note saved as .mp4)
+                      "still_video": bool(info.fps is not None and info.fps < STILL_FPS)}
             job_id = conn.execute(
                 "INSERT INTO jobs(user_id,mode,kind,params) VALUES(?,'clip','transcribe',?)",
                 (user["id"], json.dumps(params)),

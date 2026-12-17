@@ -4,8 +4,9 @@ import { Icon } from "../components/icons";
 import { PageTitle } from "../components/Layout";
 import { FileDrop, ShortResult } from "../components/media";
 import { Recorder } from "../components/Recorder";
-import { Alert, Button, Card, EmptyState, ProgressBar, SectionTitle, Segmented, Spinner, StatusBadge } from "../components/ui";
-import { api, upload, type Job, type Project, type Script, type StockResult } from "../lib/api";
+import { TranscriptEditor } from "../components/TranscriptEditor";
+import { Alert, Button, Card, ProgressBar, SectionTitle, Segmented, Spinner } from "../components/ui";
+import { api, upload, type Job, type Project, type Script, type Segment, type StockResult, type Transcript } from "../lib/api";
 import { active, fmtDuration, useAsync, usePolling } from "../lib/hooks";
 import { useSession } from "../lib/session";
 
@@ -154,7 +155,47 @@ function VoiceStep({ project, refresh }: { project: Project; refresh: () => Prom
   );
 }
 
-// ---------------------------------------------------------------- 3. visuals
+// ---------------------------------------------------------------- 3. captions
+
+/** Fix mis-heard caption words of the current voice; the next Update video burns them in. */
+function CaptionsStep({ project }: { project: Project }) {
+  const pid = project.project.id;
+  const vid = project.voice.ready_job_id;
+  const [t, setT] = useState<Transcript | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement>(null);
+  const stopAt = useRef<number | null>(null);
+
+  useEffect(() => {  // reload whenever the project gets a new voice
+    setT(null);
+    if (!vid) return;
+    api<Transcript>(`/create/${pid}/captions`).then(setT).catch((e) => setError(e.message));
+  }, [pid, vid]);
+
+  if (!vid) return null;
+  const play = (s: Segment) => {
+    const a = audio.current;
+    if (!a) return;
+    stopAt.current = s.end;
+    a.currentTime = s.start;
+    a.play().catch(() => undefined);
+  };
+  return (
+    <div className="space-y-2">
+      <audio ref={audio} src={`${project.voice.url}?v=${vid}`} preload="metadata" className="hidden"
+        onTimeUpdate={(e) => { if (stopAt.current !== null && e.currentTarget.currentTime >= stopAt.current) { e.currentTarget.pause(); stopAt.current = null; } }} />
+      {error && <Alert>{error}</Alert>}
+      {t ? (
+        <TranscriptEditor endpoint={`/create/${pid}/captions`} transcript={t} onSaved={setT} onSeek={play} step={3}
+          title="Fix caption words"
+          hint="These are the words shown on screen. Click a time to hear that line, fix any word that was misheard, keep the same number of words per line."
+          savedNote={<>Saved. Click <b>Update video</b> below to burn the corrected captions in.</>} />
+      ) : !error && <Card><Spinner /></Card>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 4. visuals
 
 function StockPicker({ pid, room, onAdded }: { pid: number; room: number; onAdded: () => Promise<void> }) {
   const [q, setQ] = useState("");
@@ -231,7 +272,7 @@ function VisualsStep({ project, refresh }: { project: Project; refresh: () => Pr
 
   return (
     <Card>
-      <SectionTitle step={3} title="Visuals" hint={`Add 1-${project.max_visuals} clips. They change between lines and loop if shorter than the voice.`} />
+      <SectionTitle step={4} title="Visuals (optional)" hint={project.visuals.length ? `Your clips change between lines and loop if shorter than the voice (max ${project.max_visuals}).` : "Optional. Without clips we animate your script automatically. Add your own clips or screen recordings to use them instead."} />
       {project.visuals.length > 0 && (
         <ul className="mb-5 grid grid-cols-3 gap-3 sm:grid-cols-5">
           {project.visuals.map((v) => (
@@ -272,65 +313,116 @@ function VisualsStep({ project, refresh }: { project: Project; refresh: () => Pr
 
 // ---------------------------------------------------------------- 4. render
 
+function stageLabel(r: Job): string {
+  if (r.status === "queued") return "Waiting for the worker";
+  if (r.kind === "create_auto") {
+    if (r.progress < 40) return "Recording the AI voice";
+    if (r.progress < 52) return "Drawing the graphics for each line";
+    return "Adding captions and rendering the video";
+  }
+  return r.progress < 35 ? "Preparing graphics and captions" : "Rendering the video";
+}
+
+/** Top of the page: the Short being made / the finished Short, with one-click remake. */
+function ResultCard({ project, refresh }: { project: Project; refresh: () => Promise<void> }) {
+  const { me } = useSession();
+  const { busy, error, run, setError } = useAsync();
+  const latest = project.renders[0];
+  const pid = project.project.id;
+  useEffect(() => {  // a failed auto-start at creation time (no credits, another job running)
+    const e = sessionStorage.getItem(`auto_error_${pid}`);
+    if (e) { setError(e); sessionStorage.removeItem(`auto_error_${pid}`); }
+  }, [pid, setError]);
+  const auto = async () => {
+    await run(() => api<Job>(`/create/${pid}/auto`, { json: {} }));
+    await refresh();
+  };
+  const working = latest && active(latest.status);
+  const clip = latest?.status === "done" ? latest.result.clips?.[0] : undefined;
+
+  return (
+    <Card className="border-brand-200">
+      {working && latest && (
+        <div className="space-y-3">
+          <h2 className="text-lg">Making your Short...</h2>
+          <ProgressBar value={latest.progress} label={stageLabel(latest)} />
+          <p className="text-sm text-slate-600">About a minute. You can leave this page; it keeps going.</p>
+        </div>
+      )}
+      {!working && clip && latest && (
+        <div className="grid gap-5 sm:grid-cols-[minmax(0,260px)_1fr]">
+          <ShortResult url={clip.url} title={project.topic} size={clip.size_bytes} sub={`${clip.duration.toFixed(0)} s`} />
+          <div className="space-y-3 text-sm text-slate-700">
+            <h2 className="text-lg text-slate-900">Your Short is ready</h2>
+            <p>Watch it, then change anything below: edit the script, record your own voice or add your own clips.
+              Click <b>Update video</b> when you're done.</p>
+            {latest.result.visuals_mode === "auto" && latest.result.headlines && (
+              <p className="text-slate-600">Graphics made from your script: {latest.result.headlines.join(" · ")}</p>
+            )}
+            {latest.result.warning && <p className="text-amber-900">{latest.result.warning}</p>}
+            {(latest.result.attribution?.length ?? 0) > 0 && (
+              <ul className="space-y-1">
+                {latest.result.attribution!.map((a, i) => (
+                  <li key={i}>Video by <a className="underline" href={a.author_url} target="_blank" rel="noreferrer">{a.author}</a> on{" "}
+                    <a className="underline" href={a.pexels_url} target="_blank" rel="noreferrer">Pexels</a></li>
+                ))}
+              </ul>
+            )}
+            <Button variant="secondary" icon="wand" onClick={auto} loading={busy}>
+              Remake with a new AI voice ({project.credits_per_short} credits)
+            </Button>
+          </div>
+        </div>
+      )}
+      {!working && !clip && (
+        <div className="space-y-3">
+          <h2 className="text-lg">{latest?.status === "failed" ? "That didn't work" : "Make the video automatically"}</h2>
+          {latest?.status === "failed" && <Alert>{latest.error} No credits were used.</Alert>}
+          <p className="text-sm text-slate-600">AI voice + graphics from your script + captions, in one go.</p>
+          <Button icon="sparkles" onClick={auto} loading={busy}>
+            Make my video ({project.credits_per_short} credits, you have {me?.credits_available ?? "–"})
+          </Button>
+        </div>
+      )}
+      {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+    </Card>
+  );
+}
+
+/** Re-render with whatever was edited (own voice, own clips, captions...). */
 function RenderStep({ project, refresh }: { project: Project; refresh: () => Promise<void> }) {
   const { me } = useSession();
   const [caption, setCaption] = useState<"roman" | "original">("roman");
   const { busy, error, run } = useAsync();
-  const ready = project.voice.ready && project.visuals.length > 0;
   const go = async () => {
     await run(() => api<Job>(`/create/${project.project.id}/render`, { json: { caption_script: caption } }));
     await refresh();
   };
   const busyRender = project.renders.some((r) => active(r.status));
+  const older = project.renders.filter((r) => r.status === "done").slice(1);
 
   return (
     <Card>
-      <SectionTitle step={4} title="Render" hint={`1080x1920 with word-by-word captions. Costs ${project.credits_per_short} credits, only if it succeeds.`} />
+      <SectionTitle step={5} title="Update video" hint={`Uses your current script, voice and visuals (automatic graphics if you added no clips). ${project.credits_per_short} credits, only if it succeeds.`} />
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-sm font-medium text-slate-800">Captions</span>
         <Segmented label="Caption script" value={caption} onChange={setCaption}
           options={[{ value: "roman", label: "Roman Hinglish" }, { value: "original", label: "As transcribed" }]} />
       </div>
-      {!ready && <p className="mt-3 text-sm text-slate-600">{!project.voice.ready ? "Add a voice first." : "Add at least one visual."}</p>}
+      {!project.voice.ready && <p className="mt-3 text-sm text-slate-600">Add a voice first (or click Make my video above).</p>}
       {error && <div className="mt-3"><Alert>{error}</Alert></div>}
-      <Button onClick={go} loading={busy} disabled={!ready || busyRender} icon="film" className="mt-4 w-full sm:w-auto">
-        Render Short ({project.credits_per_short} credits, you have {me?.credits_available ?? "–"})
+      <Button onClick={go} loading={busy} disabled={!project.voice.ready || busyRender} icon="film" className="mt-4 w-full sm:w-auto">
+        Update video ({project.credits_per_short} credits, you have {me?.credits_available ?? "–"})
       </Button>
-
-      {project.renders.length > 0 && (
-        <div className="mt-6 space-y-5 border-t border-slate-200 pt-5">
-          {project.renders.map((r) => (
-            <div key={r.id} className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-semibold">Short #{r.id}</p>
-                <StatusBadge status={r.status} />
-              </div>
-              {active(r.status) && <ProgressBar value={r.progress} label="Rendering" />}
-              {r.status === "failed" && <Alert>{r.error} No credits were used.</Alert>}
-              {r.status === "done" && r.result.clips?.[0] && (
-                <div className="grid gap-4 sm:grid-cols-[minmax(0,240px)_1fr]">
-                  <ShortResult url={r.result.clips[0].url} title={project.topic} size={r.result.clips[0].size_bytes}
-                    sub={`${r.result.clips[0].duration.toFixed(0)} s`} />
-                  <div className="space-y-2 text-sm text-slate-700">
-                    {(r.result.attribution?.length ?? 0) > 0 && (
-                      <div>
-                        <p className="font-semibold text-slate-900">Credits for stock footage</p>
-                        <ul className="mt-1 space-y-1">
-                          {r.result.attribution!.map((a, i) => (
-                            <li key={i}>Video by <a className="underline" href={a.author_url} target="_blank" rel="noreferrer">{a.author}</a> on{" "}
-                              <a className="underline" href={a.pexels_url} target="_blank" rel="noreferrer">Pexels</a></li>
-                          ))}
-                        </ul>
-                        <p className="mt-1 text-slate-600">Add these credits to your video description.</p>
-                      </div>
-                    )}
-                    <p>Download the MP4 and post it yourself. We never post to your channel.</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+      {older.length > 0 && (
+        <details className="mt-5 text-sm">
+          <summary className="text-slate-700">Earlier versions ({older.length})</summary>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {older.map((r) => r.result.clips?.[0] && (
+              <ShortResult key={r.id} url={r.result.clips[0].url} title={`Version #${r.id}`} size={r.result.clips[0].size_bytes} />
+            ))}
+          </div>
+        </details>
       )}
     </Card>
   );
@@ -362,15 +454,15 @@ export function CreateProject({ id }: { id: number }) {
 
   return (
     <div>
-      <PageTitle title={project.topic} subtitle={`${project.tone[0].toUpperCase()}${project.tone.slice(1)} · ${project.length_seconds} s Short`} />
+      <PageTitle title={project.topic} subtitle={project.pasted ? `Your script · about ${project.length_seconds} s` : `${project.tone[0].toUpperCase()}${project.tone.slice(1)} · ${project.length_seconds} s Short`} />
       <div className="mx-auto max-w-3xl space-y-6">
+        <ResultCard project={project} refresh={refreshAll} />
+        <h2 className="pt-2 text-xl">Edit your Short</h2>
         <ScriptEditor project={project} onSaved={setData} />
         <VoiceStep project={project} refresh={refreshAll} />
+        <CaptionsStep project={project} />
         <VisualsStep project={project} refresh={refreshAll} />
         <RenderStep project={project} refresh={refreshAll} />
-        {project.renders.length === 0 && !project.voice.ready && project.visuals.length === 0 && (
-          <EmptyState icon="film" title="Your Short will appear here">Record a voice, add visuals, then render.</EmptyState>
-        )}
       </div>
     </div>
   );

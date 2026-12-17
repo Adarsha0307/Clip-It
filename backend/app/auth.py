@@ -2,10 +2,10 @@
 import re
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 
-from . import credits
+from . import credits, throttle
 from .admin import is_admin_email
 from .config import get_settings
 from .db import db_dep
@@ -43,7 +43,9 @@ class TokenOut(BaseModel):
 
 
 @router.post("/auth/signup", response_model=TokenOut, status_code=201)
-def signup(body: SignupIn, response: Response, conn: sqlite3.Connection = Depends(db_dep)):
+def signup(body: SignupIn, request: Request, response: Response, conn: sqlite3.Connection = Depends(db_dep)):
+    ip_key = f"signup:{throttle.client_ip(request)}"
+    throttle.check((throttle.signup_by_ip, ip_key))  # wrong invite codes count: stops code guessing
     if not body.age_confirmed:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You must confirm you are 18 or older")
     s = get_settings()
@@ -54,6 +56,7 @@ def signup(body: SignupIn, response: Response, conn: sqlite3.Connection = Depend
             "SELECT code FROM invite_codes WHERE code=? AND used_by IS NULL", (body.invite_code.strip(),)
         ).fetchone()
         if invite is None:
+            throttle.signup_by_ip.fail(ip_key)
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or already used invite code")
         if conn.execute("SELECT 1 FROM users WHERE email=?", (body.email,)).fetchone():
             raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
@@ -76,11 +79,17 @@ def signup(body: SignupIn, response: Response, conn: sqlite3.Connection = Depend
 
 
 @router.post("/auth/login", response_model=TokenOut)
-def login(body: LoginIn, response: Response, conn: sqlite3.Connection = Depends(db_dep)):
-    user = conn.execute("SELECT id,password_hash FROM users WHERE email=?", (body.email.strip().lower(),)).fetchone()
+def login(body: LoginIn, request: Request, response: Response, conn: sqlite3.Connection = Depends(db_dep)):
+    email = body.email.strip().lower()
+    by_email, by_ip = f"login:{email}", f"login:{throttle.client_ip(request)}"
+    throttle.check((throttle.login_by_email, by_email), (throttle.login_by_ip, by_ip))
+    user = conn.execute("SELECT id,password_hash FROM users WHERE email=?", (email,)).fetchone()
     # same error for unknown email and wrong password (no account enumeration)
     if user is None or not verify_password(body.password, user["password_hash"]):
+        throttle.login_by_email.fail(by_email)
+        throttle.login_by_ip.fail(by_ip)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password")
+    throttle.login_by_email.reset(by_email)
     set_media_cookie(response, user["id"])  # lets <video>/<audio> tags load the user's own files
     return TokenOut(access_token=create_token(user["id"]))
 

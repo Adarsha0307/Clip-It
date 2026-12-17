@@ -1,4 +1,5 @@
 """Worker 'transcribe' job: WAV extraction, transcript files, progress, credits on success only."""
+import re
 import json
 import os
 import subprocess
@@ -162,3 +163,101 @@ def test_e2e_fixture_video_upload_and_transcribe(client, signup, db, fixture_vid
     print(f"\n  {job['duration']:.0f}s video: {job['result']['transcribe_seconds']}s on "
           f"{job['result']['device']} (x{1 / rtf:.1f} realtime, ~{rtf * 60:.1f} min per hour of footage)")
     print("  first line:", json.dumps(t["segments"][0]["text"], ensure_ascii=False))
+
+
+# ---- language auto-detect ----
+
+class _DetectModel:
+    def __init__(self, result=None, error=None):
+        self.result, self.error, self.calls = result, error, 0
+
+    def detect_language(self, audio, vad_filter=False, language_detection_segments=1):
+        self.calls += 1
+        assert vad_filter and language_detection_segments >= 2  # skip silence, listen beyond the intro
+        if self.error:
+            raise self.error
+        return self.result
+
+
+@pytest.fixture
+def no_decode(monkeypatch):
+    import faster_whisper.audio
+
+    monkeypatch.setattr(faster_whisper.audio, "decode_audio", lambda path, sampling_rate=16000: [0.0])
+
+
+@pytest.mark.parametrize("detected,prob,expected", [
+    ("en", 0.95, "en"),   # clearly English talk
+    ("en", 0.55, "hi"),   # unsure (Hinglish often scores like this): never force English -> no translation
+    ("hi", 0.90, "hi"),
+    ("ur", 0.80, "hi"),   # Hindi speech mislabelled as Urdu would come out in Arabic script
+    ("pa", 0.60, "hi"),
+])
+def test_auto_language_rule(no_decode, detected, prob, expected):
+    m = _DetectModel((detected, prob, []))
+    res = transcribe.choose_language(m, "x.wav", "auto")
+    assert res["language"] == expected and res["detected"] == detected and res["method"] == "auto"
+
+
+def test_fixed_language_skips_detection():
+    m = _DetectModel(("en", 0.99, []))
+    assert transcribe.choose_language(m, "x.wav", "hi") == {"language": "hi", "detected": None,
+                                                            "probability": None, "method": "fixed"}
+    assert m.calls == 0
+
+
+def test_detection_failure_falls_back_to_hindi(no_decode):
+    res = transcribe.choose_language(_DetectModel(error=RuntimeError("CUDA error")), "x.wav", "auto")
+    assert res["language"] == "hi" and res["method"] == "fallback"
+
+
+def test_default_setting_is_auto():
+    from app import config
+
+    assert config.Settings().whisper_language == "auto"
+
+
+@pytest.mark.gpu
+def test_real_english_speech_detected_as_english(client, signup, db, tmp_path):
+    """Bug: every video was forced to Hindi; English talks got lowercase captions without punctuation and
+    invented Devanagari lines. English speech is now detected and transcribed as English."""
+    h = signup()
+    jid = _upload(client, h, _speech_video(tmp_path))
+    worker.run_once(db)
+    job = client.get(f"/jobs/{jid}", headers=h).json()
+    assert job["status"] == "done", job["error"]
+    assert job["result"]["language"] == "en"
+    t = client.get(f"/jobs/{jid}/transcript", headers=h).json()
+    text = " ".join(s["text"] for s in t["segments"])
+    print("\n  detection:", t["language_detection"], "\n  text:", text)
+    assert t["language_detection"]["method"] == "auto" and t["language_detection"]["probability"] >= 0.7
+    assert not re.search(r"[\u0900-\u097F]", text)  # no Devanagari in an English transcript
+    assert any(ch.isupper() for ch in text) and "." in text  # capitals and punctuation
+
+
+def test_prompt_choice_english_hindi_and_create(monkeypatch, no_decode):
+    """Bug: the punctuation prompt only reached the first 30 s window, so captions went lowercase later in a
+    clip (a podcast clip ended on 'but this time i let'). English now also passes it as hotwords (every
+    window); Hindi gets neither; a CREATE script prompt always wins."""
+    seen = []
+
+    class M:
+        def __init__(self, lang):
+            self.lang = lang
+
+        def detect_language(self, audio, vad_filter=False, language_detection_segments=1):
+            return (self.lang, 0.99, [])
+
+        def transcribe(self, path, **kw):
+            seen.append((kw["language"], kw["initial_prompt"], kw.get("hotwords")))
+            info = type("I", (), {"language": kw["language"], "duration": 1.0})()
+            return iter([]), info
+
+    P = transcribe.EN_STYLE_PROMPT
+    # (detected, create prompt) -> (language, initial_prompt, hotwords)
+    for lang, prompt, expected in (("en", None, ("en", P, P)), ("hi", None, ("hi", None, None)),
+                                   ("en", "Namaste doston script", ("en", "Namaste doston script", None))):
+        lm = transcribe.LoadedModel(M(lang), "fake", "cpu", "int8")
+        monkeypatch.setattr(transcribe, "get_model", lambda lm=lm: lm)
+        transcribe.transcribe("x.wav", initial_prompt=prompt)
+        assert seen[-1] == expected

@@ -26,3 +26,7 @@ dist/
 .vscode/
 .idea/
 *.tsbuildinfo
+
+# Local test logins (never commit)
+local-admin-login.txt
+voice-samples/

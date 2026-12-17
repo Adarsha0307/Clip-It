@@ -56,19 +56,53 @@ def get_model() -> LoadedModel:
     return _loaded
 
 
+EN_MIN_PROB = 0.7          # English only when Whisper is sure: forcing "en" on Hinglish makes it translate
+DETECT_SEGMENTS = 4        # listen to up to 4 x 30 s of speech, not just the (often silent) intro
+# large-v3-turbo often drops capitals and punctuation in English (measured on a podcast: 2 capitals, 1 full
+# stop in 60 s); a short punctuated example as the initial prompt brings them back (24 capitals, 23 stops).
+EN_STYLE_PROMPT = "Hello, everyone. Welcome back! Today, we'll talk about something important."
+
+
+def choose_language(model, wav: Path, setting: str) -> dict:
+    """Pick the transcription language for one file.
+
+    'hi'/'en' in settings = fixed. 'auto' = detect: English if confidently English, otherwise Hindi.
+    Hindi speech is often detected as Urdu (-> Arabic script) or Punjabi, so anything that is not clearly
+    English is transcribed as Hindi, which also covers Hinglish. Detection failure -> Hindi (old behaviour).
+    """
+    setting = (setting or "auto").strip().lower()
+    if setting != "auto":
+        return {"language": setting, "detected": None, "probability": None, "method": "fixed"}
+    try:
+        from faster_whisper.audio import decode_audio  # heavy import, only after runtime dirs are set
+
+        audio = decode_audio(str(wav), sampling_rate=16000)
+        detected, prob, _ = model.detect_language(audio, vad_filter=True, language_detection_segments=DETECT_SEGMENTS)
+    except Exception as e:  # never fail a job over detection: Hindi is the product's default
+        log.warning("language detection failed (%s); using Hindi", e)
+        return {"language": "hi", "detected": None, "probability": None, "method": "fallback"}
+    lang = "en" if detected == "en" and prob >= EN_MIN_PROB else "hi"
+    return {"language": lang, "detected": detected, "probability": round(float(prob), 3), "method": "auto"}
+
+
 def transcribe(wav: Path, on_progress: Callable[[float], None] | None = None, initial_prompt: str | None = None) -> dict:
     """Return transcript dict: {language, duration, model, device, segments:[{id,start,end,text,words:[{w,start,end,p}]}]}"""
     s = get_settings()
     lm = get_model()
     t0 = time.time()
+    lang = choose_language(lm.model, wav, s.whisper_language)
     segments, info = lm.model.transcribe(
         str(wav),
-        language=s.whisper_language or None,
+        language=lang["language"],
         beam_size=s.whisper_beam_size,
         vad_filter=True,
         word_timestamps=True,
         condition_on_previous_text=False,  # avoids repetition loops on long videos
-        initial_prompt=initial_prompt,  # CREATE: the script, so Whisper spells the creator's words
+        # CREATE: the script, so Whisper spells the creator's words; English CLIP videos: punctuation style
+        initial_prompt=initial_prompt or (EN_STYLE_PROMPT if lang["language"] == "en" else None),
+        # the initial prompt only reaches the first 30 s window (condition_on_previous_text is off);
+        # hotwords go into every window, so punctuation doesn't fade later on (measured: 7 -> 25 stops)
+        hotwords=EN_STYLE_PROMPT if lang["language"] == "en" and not initial_prompt else None,
     )
     out = []
     for seg in segments:  # generator: decoding happens while iterating
@@ -84,6 +118,7 @@ def transcribe(wav: Path, on_progress: Callable[[float], None] | None = None, in
             on_progress(min(1.0, float(seg.end) / float(info.duration)))
     return {
         "language": info.language,
+        "language_detection": lang,  # what was detected and why this language was used
         "duration": round(float(info.duration), 2),
         "model": lm.name,
         "device": lm.device,

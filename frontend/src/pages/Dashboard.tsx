@@ -13,6 +13,7 @@ const kindLabel: Record<Job["kind"], string> = {
   create_script: "Script",
   create_voice: "Voice",
   create_render: "Render Short",
+  create_auto: "Auto Short",
 };
 
 /** Where a job's page is: CLIP jobs open their source job, CREATE jobs their project. */

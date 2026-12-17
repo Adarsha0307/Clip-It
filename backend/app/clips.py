@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
+from . import limits
 from . import suggest as suggest_mod
 from . import transcribe
 from .db import db_dep
@@ -81,29 +82,40 @@ class TranscriptEdit(BaseModel):
     segments: list[SegmentEdit] = Field(min_length=1, max_length=5000)
 
 
-@router.patch("/jobs/{job_id}/transcript")
-def edit_transcript(job_id: int, body: TranscriptEdit, user=Depends(current_user),
-                    conn: sqlite3.Connection = Depends(db_dep)):
-    """Replace word texts line by line. Word count per line is fixed so every timestamp stays valid."""
-    _, t = _done_transcript(conn, job_id, user["id"])
+def apply_word_edits(t: dict, body: TranscriptEdit) -> dict:
+    """Shared by CLIP transcripts and CREATE captions: replace word texts line by line. The word count per
+    line is fixed, so every word keeps its timestamp. Validates every line before changing anything."""
     segs = {s["id"]: s for s in t["segments"]}
-    for e in body.segments:  # validate everything before changing anything
+    for e in body.segments:
         if e.id not in segs:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Line {e.id} does not exist")
         n = len(segs[e.id]["words"])
         if len(e.words) != n:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 f"Line {e.id} must keep exactly {n} words (got {len(e.words)})")
-    d = job_dir(job_id)
-    orig = d / "transcript.orig.json"
-    if not orig.exists():  # keep Whisper's original once, before the first edit
-        orig.write_text((d / "transcript.json").read_text(encoding="utf-8"), encoding="utf-8")
     for e in body.segments:
         seg = segs[e.id]
         for w, text in zip(seg["words"], e.words):
             w["w"] = text
         seg["text"] = " ".join(e.words)
     t["edited"] = True
+    return t
+
+
+def keep_original(path, orig) -> None:
+    """Keep Whisper's original once, before the first edit."""
+    if not orig.exists():
+        orig.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+@router.patch("/jobs/{job_id}/transcript")
+def edit_transcript(job_id: int, body: TranscriptEdit, user=Depends(current_user),
+                    conn: sqlite3.Connection = Depends(db_dep)):
+    """Replace word texts line by line. Word count per line is fixed so every timestamp stays valid."""
+    _, t = _done_transcript(conn, job_id, user["id"])
+    d = job_dir(job_id)
+    t = apply_word_edits(t, body)  # raises 422 before anything is written
+    keep_original(d / "transcript.json", d / "transcript.orig.json")
     _write_atomic(d / "transcript.json", json.dumps(t, ensure_ascii=False, indent=1))
     _write_atomic(d / "transcript.srt", transcribe.to_srt(t))
     return t
@@ -115,6 +127,7 @@ class ClipIn(BaseModel):
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     title: str = Field("", max_length=80)
+    framing: Literal["fit", "left", "center", "right"] = "fit"  # fit = blurred background; others crop to fill
 
 
 class RenderIn(BaseModel):
@@ -135,15 +148,23 @@ def create_render(job_id: int, body: RenderIn, user=Depends(current_user), conn:
                                 f"Clip {i} must be {MIN_RENDER_LEN:g}-{MAX_RENDER_LEN:g} s long (is {length:.1f} s)")
         if c.end > duration + TOLERANCE:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Clip {i} ends after the video ({duration:.1f} s)")
-        clips.append({"start": round(c.start, 3), "end": round(min(c.end, duration), 3), "title": c.title.strip()})
+        clips.append({"start": round(c.start, 3), "end": round(min(c.end, duration), 3), "title": c.title.strip(),
+                      "framing": c.framing})
     rparams = {
         "source_name": params.get("source_name"), "source_path": params["source_path"],
         "duration": round(sum(c["end"] - c["start"] for c in clips), 2),
         "credits": 0,  # CLIP is billed per source minute at transcription; rendering is included
         "clips": clips, "caption_script": body.caption_script,
     }
-    rid = conn.execute("INSERT INTO jobs(user_id,mode,kind,params,parent_id) VALUES(?,'clip','render',?,?)",
-                       (user["id"], json.dumps(rparams), job_id)).lastrowid
+    conn.execute("BEGIN IMMEDIATE")  # limit check + insert atomically
+    try:
+        limits.check_can_queue(conn, user["id"])
+        rid = conn.execute("INSERT INTO jobs(user_id,mode,kind,params,parent_id) VALUES(?,'clip','render',?,?)",
+                           (user["id"], json.dumps(rparams), job_id)).lastrowid
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
     return serialize(conn.execute("SELECT * FROM jobs WHERE id=?", (rid,)).fetchone())
 
 
@@ -154,7 +175,7 @@ def download_clip(job_id: int, n: int, download: bool = True, user=Depends(media
                   conn: sqlite3.Connection = Depends(db_dep)):
     """n is 1-based. download=false serves inline (for <video> previews); Range requests supported."""
     job = get_owned_job(conn, job_id, user["id"])
-    if job["kind"] not in ("render", "create_render") or job["status"] != "done":
+    if job["kind"] not in ("render", "create_render", "create_auto") or job["status"] != "done":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Clip not found")
     clips = json.loads(job["result"]).get("clips", [])
     if not 1 <= n <= len(clips):

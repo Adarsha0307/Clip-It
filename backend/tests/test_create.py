@@ -224,7 +224,8 @@ def test_tts_voice_job_uses_script_and_warns(client, project, db, tmp_path, monk
     worker.run_once(db)
     job = client.get(f"/jobs/{r.json()['id']}", headers=h).json()
     assert job["status"] == "done", job["error"]
-    assert seen["voice"] == "hm_omega" and seen["text"].startswith("Kya aap bhi")
+    assert seen["voice"] == "hm_omega" and isinstance(seen["text"], list)  # read line by line
+    assert seen["text"][0].startswith("Kya aap bhi") and len(seen["text"]) == 9  # hook + 7 lines + cta
     assert job["result"]["source"] == "tts" and "robotic" in job["result"]["warning"]
     assert client.post(f"/create/{pid}/tts", headers=h, json={"voice": "af_heart"}).status_code == 422
 
@@ -305,13 +306,13 @@ def test_stock_pick_errors(client, project, monkeypatch):
 
 # ---------------------------------------------------------------- render
 
-def test_render_needs_voice_and_visuals(client, project, db, tmp_path, fake_whisper):
+def test_render_needs_a_voice_but_not_visuals(client, project, db, tmp_path, fake_whisper):
     h, pid = project
     r = client.post(f"/create/{pid}/render", headers=h, json={})
     assert r.status_code == 409 and "voice" in r.json()["detail"]
     _with_voice(client, db, h, pid, tmp_path)
     r = client.post(f"/create/{pid}/render", headers=h, json={})
-    assert r.status_code == 409 and "visual" in r.json()["detail"]
+    assert r.status_code == 201  # no visuals is allowed now: the script is animated automatically
 
 
 def test_render_insufficient_credits_402(client, project, db, tmp_path, fake_whisper):
@@ -465,3 +466,191 @@ def test_packed_lines_with_quotes_rejected(client, signup, fake_llm):
     sent = fake_llm(packed, packed)
     r = client.post("/create/script", headers=signup(), json={"topic": "x tips", "length_seconds": 60})
     assert r.status_code == 502 and "plain text" in sent[1]["messages"][-1]["content"]
+
+
+# ---------------------------------------------------------------- one-click auto Short
+
+PASTED = """Salary aate hi gayab? Yeh 50-30-20 rule aapko bacha lega.
+Salary ka 50 percent zaroorat pe: rent, khana, bills.
+30 percent apne shauk pe: shopping, movies, bahar khana.
+Aise money hacks ke liye abhi follow karo!"""
+
+
+def test_parse_pasted_script_lines_and_paragraph():
+    from app.create import parse_script, seconds_for
+
+    sc = parse_script(PASTED)
+    assert sc.hook.startswith("Salary aate hi gayab?") and len(sc.lines) == 2 and sc.cta.startswith("Aise money")
+    para = parse_script("Pehli baat yeh hai. Doosri baat yeh hai! Teesri baat? Follow karo.")
+    assert para.hook == "Pehli baat yeh hai." and para.lines == ["Doosri baat yeh hai!", "Teesri baat?"]
+    assert para.cta == "Follow karo."
+    assert seconds_for(sc) == 30  # 36 words -> about 14 s, but a Short is at least 30 s
+
+
+def test_pasted_script_needs_no_ai(client, signup, ollama_down):
+    h = signup()
+    r = client.post("/create/script", headers=h, json={"script": PASTED})
+    assert r.status_code == 201, r.text
+    st = r.json()
+    assert st["script"]["cta"].startswith("Aise money") and ollama_down == []  # Ollama never called
+    assert st["renders"] == []  # auto not requested
+
+
+def test_pasted_script_too_long_rejected(client, signup):
+    r = client.post("/create/script", headers=signup(), json={"script": " ".join(["shabd"] * 151) + "."})
+    assert r.status_code == 422 and "150" in r.json()["detail"]
+
+
+def test_short_text_is_treated_as_a_topic(client, signup, fake_llm):
+    sent = fake_llm(SCRIPT)
+    r = client.post("/create/script", headers=signup(), json={"script": "chai ke fayde"})
+    assert r.status_code == 201 and len(sent) == 1 and "chai ke fayde" in sent[0]["messages"][-1]["content"]
+
+
+def _auto_fakes(monkeypatch, tmp_path):
+    def fake_synth(text, out_wav, voice=None, speed=1.0):
+        assert isinstance(text, list)
+        Path(out_wav).write_bytes(_make_audio(tmp_path, 6, name="auto_tts.wav").read_bytes())
+        return {"voice": voice, "lang": "hi", "input_script": "devanagari", "seconds": 6.0, "synth_seconds": 0.1,
+                "warning": tts.QUALITY_NOTE}
+
+    monkeypatch.setattr(tts, "available", lambda: (True, "ok"))
+    monkeypatch.setattr(tts, "synthesize", fake_synth)
+
+
+def test_one_click_auto_short(client, signup, db, tmp_path, monkeypatch, fake_whisper, ollama_down):
+    """Script in -> voice + graphics + captions + video out, as one job, charged once."""
+    _auto_fakes(monkeypatch, tmp_path)
+    h = signup()
+    st = client.post("/create/script", headers=h, json={"script": PASTED, "auto": True, "voice": "hm_omega"}).json()
+    pid = st["project"]["id"]
+    assert len(st["renders"]) == 1 and st["renders"][0]["kind"] == "create_auto"
+    me = client.get("/me", headers=h).json()
+    assert me["credits"] == 30 and me["credits_available"] == 25  # reserved while it runs
+
+    worker.run_once(db)
+    st = client.get(f"/create/{pid}", headers=h).json()
+    job = st["renders"][0]
+    assert job["status"] == "done", job["error"]
+    res = job["result"]
+    assert res["visuals_mode"] == "auto" and len(res["headlines"]) == 4  # hook + 2 lines + cta
+    assert res["source"] == "tts" and res["voice"] == "hm_omega" and "robotic" in res["warning"]
+    assert st["voice"]["ready"] and st["voice"]["ready_job_id"] == job["id"]  # becomes the project's voice
+    assert client.get("/me", headers=h).json()["credits"] == 25
+    assert db.execute("SELECT COUNT(*) FROM credit_ledger WHERE job_id=?", (job["id"],)).fetchone()[0] == 1
+
+    dl = client.get(res["clips"][0]["url"], headers=h)
+    assert dl.status_code == 200
+    out = tmp_path / "auto.mp4"
+    out.write_bytes(dl.content)
+    info = probe(out)
+    assert (info.width, info.height) == (1080, 1920) and info.has_audio and 5 < info.duration < 7
+
+
+def test_auto_uses_own_clips_when_added(client, signup, db, tmp_path, monkeypatch, fake_whisper, ollama_down):
+    _auto_fakes(monkeypatch, tmp_path)
+    h = signup()
+    pid = client.post("/create/script", headers=h, json={"script": PASTED}).json()["project"]["id"]
+    _upload(client, h, f"/create/{pid}/visuals", _make_clip(tmp_path, 360, 640))
+    rid = client.post(f"/create/{pid}/auto", headers=h, json={}).json()["id"]
+    worker.run_once(db)
+    job = client.get(f"/jobs/{rid}", headers=h).json()
+    assert job["status"] == "done", job["error"]
+    assert job["result"]["visuals_mode"] == "own"
+
+
+def test_update_video_without_clips_animates_the_script(client, project, db, tmp_path, fake_whisper, ollama_down):
+    h, pid = project
+    _with_voice(client, db, h, pid, tmp_path, seconds=5)
+    rid = client.post(f"/create/{pid}/render", headers=h, json={}).json()["id"]
+    worker.run_once(db)
+    job = client.get(f"/jobs/{rid}", headers=h).json()
+    assert job["status"] == "done", job["error"] and job["result"]["visuals_mode"] == "auto"
+
+
+def test_auto_start_problems_are_reported_not_fatal(client, signup, db, tmp_path, monkeypatch):
+    _auto_fakes(monkeypatch, tmp_path)
+    h = signup()
+    uid = client.get("/me", headers=h).json()["id"]
+    db.execute("INSERT INTO credit_ledger(user_id,delta,reason) VALUES(?,?,?)", (uid, -28, "admin_grant"))
+    r = client.post("/create/script", headers=h, json={"script": PASTED, "auto": True})
+    assert r.status_code == 201 and "Not enough credits" in r.json()["auto_error"]  # project kept, reason shown
+
+
+def test_auto_endpoint_owner_only_and_needs_tts(client, signup, monkeypatch):
+    h = signup()
+    pid = client.post("/create/script", headers=h, json={"script": PASTED}).json()["project"]["id"]
+    monkeypatch.setattr(tts, "available", lambda: (True, "ok"))
+    assert client.post(f"/create/{pid}/auto", headers=signup(), json={}).status_code == 404
+    monkeypatch.setattr(tts, "available", lambda: (False, "Kokoro model files are not installed"))
+    r = client.post(f"/create/{pid}/auto", headers=h, json={})
+    assert r.status_code == 503 and "not installed" in r.json()["detail"]
+
+
+def test_overlong_line_gives_a_clear_message(client, signup):
+    """Bug: a pasted line over 300 characters returned pydantic's raw 'String should have at most 300
+    characters' text instead of telling the user what to do."""
+    long_line = " ".join(["bahut lamba vakya"] * 30)  # 90 words, one 'sentence', ~530 characters
+    r = client.post("/create/script", headers=signup(), json={"script": long_line})
+    assert r.status_code == 422 and "own line" in r.json()["detail"] and "pydantic" not in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- caption editing
+
+def test_captions_need_a_voice(client, project):
+    h, pid = project
+    r = client.get(f"/create/{pid}/captions", headers=h)
+    assert r.status_code == 409 and "voice" in r.json()["detail"]
+
+
+def test_fix_caption_word_is_burned_into_the_next_render(client, project, db, tmp_path, fake_whisper, ollama_down):
+    """Bug-class from real use: Whisper mis-hears ('Ties' for 'Tees', 'kama' for 'kaam') and CREATE had no way
+    to fix it. Edited words keep their timestamps and appear in the next Update video."""
+    h, pid = project
+    voice = _with_voice(client, db, h, pid, tmp_path, seconds=5)
+    cap = client.get(f"/create/{pid}/captions", headers=h).json()
+    assert cap["voice_job_id"] == voice["id"] and cap["segments"]
+    seg = cap["segments"][0]
+    words = ["SAHI"] + [w["w"] for w in seg["words"][1:]]
+    r = client.patch(f"/create/{pid}/captions", headers=h, json={"segments": [{"id": seg["id"], "words": words}]})
+    assert r.status_code == 200 and r.json()["segments"][0]["words"][0]["w"] == "SAHI"
+    assert r.json()["segments"][0]["words"][0]["start"] == seg["words"][0]["start"]  # timing unchanged
+    assert (job_dir(pid) / f"voice_{voice['id']}.orig.json").is_file()  # Whisper's original kept
+
+    rid = client.post(f"/create/{pid}/render", headers=h, json={"caption_script": "original"}).json()["id"]
+    worker.run_once(db)
+    assert client.get(f"/jobs/{rid}", headers=h).json()["status"] == "done"
+    from app.render import output_path
+    assert "SAHI" in output_path(rid, "short.ass").read_text(encoding="utf-8")
+
+
+def test_caption_edit_rules(client, project, db, tmp_path, fake_whisper):
+    h, pid = project
+    _with_voice(client, db, h, pid, tmp_path, seconds=4)
+    seg = client.get(f"/create/{pid}/captions", headers=h).json()["segments"][0]
+    n = len(seg["words"])
+    r = client.patch(f"/create/{pid}/captions", headers=h, json={"segments": [{"id": seg["id"], "words": ["one"]}]})
+    assert r.status_code == 422 and f"exactly {n} words" in r.json()["detail"]
+    r = client.patch(f"/create/{pid}/captions", headers=h, json={"segments": [{"id": 999, "words": ["x"]}]})
+    assert r.status_code == 422
+    assert client.get(f"/create/{pid}/captions", headers=signup_other(client)).status_code == 404
+    assert client.patch(f"/create/{pid}/captions", headers=signup_other_2(client),
+                        json={"segments": [{"id": 0, "words": ["x"]}]}).status_code == 404
+
+
+def signup_other_2(client):
+    from app.db import connect
+
+    conn = connect()
+    conn.execute("INSERT INTO invite_codes(code) VALUES('other-invite-2')")
+    conn.close()
+    r = client.post("/auth/signup", json={"email": "other2@test.local", "password": "correct-horse-1",
+                                          "invite_code": "other-invite-2", "age_confirmed": True})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def test_captions_follow_the_newest_voice(client, project, db, tmp_path, fake_whisper):
+    h, pid = project
+    first = _with_voice(client, db, h, pid, tmp_path, seconds=4)
+    second = _with_voice(client, db, h, pid, tmp_path, seconds=3)
+    assert client.get(f"/create/{pid}/captions", headers=h).json()["voice_job_id"] == second["id"] != first["id"]

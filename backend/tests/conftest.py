@@ -23,6 +23,10 @@ def temp_env(tmp_path, monkeypatch):
     monkeypatch.setenv("TMP_DIR", str(tmp_path / "tmp"))
     monkeypatch.setenv("JWT_SECRET", "test-only-secret-" + "x" * 32)  # never the real .env secret
     config.get_settings.cache_clear()
+    from app import throttle  # in-memory failure counters are process-wide: start every test clean
+
+    for t in (throttle.login_by_email, throttle.login_by_ip, throttle.signup_by_ip):
+        t.clear()
     yield
     os.environ.clear()
     os.environ.update(saved_env)

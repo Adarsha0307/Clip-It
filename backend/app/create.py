@@ -18,9 +18,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import credits, llm, pexels, tts
+from . import credits, limits, llm, pexels, tts
 from .config import get_settings
 from .db import db_dep
+from .clips import TranscriptEdit, _write_atomic, apply_word_edits, keep_original
 from .jobs import ALLOWED_EXT as VIDEO_EXT
 from .jobs import CHUNK, get_owned_job, job_dir, serialize
 from .media import MediaError, probe
@@ -225,12 +226,13 @@ def _write(pid: int, name: str, data) -> None:
 
 
 def latest_voice(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM jobs WHERE parent_id=? AND kind='create_voice' ORDER BY id DESC LIMIT 1",
+    # an auto job makes a voice too (stored under its own id), so it counts as the project's voice
+    return conn.execute("SELECT * FROM jobs WHERE parent_id=? AND kind IN ('create_voice','create_auto') ORDER BY id DESC LIMIT 1",
                         (pid,)).fetchone()
 
 
 def ready_voice(conn: sqlite3.Connection, pid: int) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM jobs WHERE parent_id=? AND kind='create_voice' AND status='done' "
+    return conn.execute("SELECT * FROM jobs WHERE parent_id=? AND kind IN ('create_voice','create_auto') AND status='done' "
                         "ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
 
 
@@ -251,12 +253,14 @@ def _state(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         pv = _public_visual(n, vis)
         pv["url"] = f"/create/{pid}/visuals/{n}"
         visuals.append(pv)
-    renders = conn.execute("SELECT * FROM jobs WHERE parent_id=? AND kind='create_render' ORDER BY id DESC",
+    renders = conn.execute("SELECT * FROM jobs WHERE parent_id=? AND kind IN ('create_render','create_auto') "
+                           "ORDER BY id DESC",
                            (pid,)).fetchall()
     ok, reason = tts.available()
     return {
         "project": serialize(row),
         "topic": params["topic"], "tone": params["tone"], "length_seconds": params["length_seconds"],
+        "pasted": bool(params.get("pasted")),  # the user's own script (no tone was used)
         "script": sc, "script_words": Script.model_validate(sc).words() if sc else 0,
         "max_words": max_words(params["length_seconds"]),
         "voice": {"latest": serialize(v) if v else None, "ready": rv is not None,
@@ -296,24 +300,82 @@ async def _spool(file: UploadFile, allowed: set[str], max_mb: int) -> Path:
 
 # ---------------------------------------------------------------- endpoints (static paths first)
 
+SENTENCE = re.compile(r"(?<=[.?!।])\s+")
+SCRIPT_MIN_WORDS = 12  # fewer words than this in the box = a topic, not a script
+
+
+def parse_script(text: str) -> Script:
+    """A pasted script -> hook / lines / cta, without any AI. One line per non-empty input line; a single
+    paragraph is split into sentences. First = hook, last = call to action when there are 3+ parts."""
+    text = text.replace("\r", "")
+    parts = [p.strip() for p in text.split("\n") if p.strip()]
+    if len(parts) == 1:
+        parts = [p.strip() for p in SENTENCE.split(parts[0]) if p.strip()]
+    if not parts:
+        raise ValueError("the script is empty")
+    if any(len(p) > 300 for p in parts):
+        raise ValueError("A line is longer than 300 characters. Put each sentence on its own line.")
+    hook, rest = parts[0], parts[1:]
+    cta = rest.pop() if len(rest) >= 2 else ""
+    if len(rest) > 15:  # merge the overflow into the last line instead of dropping words
+        rest = rest[:14] + [" ".join(rest[14:])]
+    return Script(hook=hook, lines=rest or [hook], cta=cta) if rest else Script(hook=hook, lines=[cta or hook], cta="")
+
+
+def seconds_for(sc: Script) -> int:
+    """Spoken length estimate at 2.5 words/s, within the 30-60 s a Short allows."""
+    return max(30, min(60, round(sc.words() / 2.5)))
+
+
 class ScriptIn(BaseModel):
-    topic: str = Field(min_length=3, max_length=200)
+    """Either paste a ready script, or give a topic for the AI to write one."""
+    script: str | None = Field(None, max_length=3000)
+    topic: str | None = Field(None, max_length=200)
     tone: Tone = "informative"
     length_seconds: int = Field(45, ge=30, le=60)
+    auto: bool = False  # true: immediately make voice + graphics + video (one job), then the user edits
+    voice: Literal["hf_alpha", "hf_beta", "hm_omega", "hm_psi"] | None = None
 
 
 @router.post("/create/script", status_code=201)
 def create_script(body: ScriptIn, user=Depends(current_user), conn: sqlite3.Connection = Depends(db_dep)):
-    topic = " ".join(body.topic.split())
-    sc = generate_script(topic, body.tone, body.length_seconds)  # sync def: LLM runs in the threadpool
-    params = {"topic": topic, "tone": body.tone, "length_seconds": body.length_seconds,
-              "source_name": topic[:80], "credits": 0}
+    pasted = " ".join((body.script or "").split())
+    if pasted and len(pasted.split()) >= SCRIPT_MIN_WORDS:  # the user's own script: no AI involved
+        if len(pasted.split()) > max_words(60):  # before parsing, so the message is about the real problem
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                f"The script has {len(pasted.split())} words; a 60-second Short fits at most {max_words(60)}.")
+        try:
+            sc = parse_script(body.script or "")
+        except ValueError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+        length = seconds_for(sc)
+        if sc.words() > max_words(60):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                f"The script has {sc.words()} words; a 60-second Short fits at most {max_words(60)}.")
+        title = sc.hook
+    else:  # a short text is a topic: the local AI writes the script
+        topic = " ".join((body.topic or pasted).split())
+        if len(topic) < 3:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Paste a script, or type a topic (3+ characters).")
+        length = body.length_seconds
+        sc = generate_script(topic, body.tone, length)  # sync def: LLM runs in the threadpool
+        title = topic
+    params = {"topic": title[:200], "tone": body.tone, "length_seconds": length,
+              "source_name": title[:80], "credits": 0, "pasted": bool(pasted and title == sc.hook)}
     pid = conn.execute("INSERT INTO jobs(user_id,mode,kind,status,progress,params,finished_at) "
                        "VALUES(?,'create','create_script','done',100,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
                        (user["id"], json.dumps(params))).lastrowid
     job_dir(pid).mkdir(parents=True, exist_ok=True)
     _write(pid, "script.json", sc.model_dump())
-    return _state(conn, conn.execute("SELECT * FROM jobs WHERE id=?", (pid,)).fetchone())
+    row = conn.execute("SELECT * FROM jobs WHERE id=?", (pid,)).fetchone()
+    state = _state(conn, row)
+    if body.auto:  # the project exists either way; if queueing fails (credits, a running job) say why
+        try:
+            queue_auto(conn, row, user["id"], AutoIn(voice=body.voice))
+            state = _state(conn, row)
+        except HTTPException as e:
+            state["auto_error"] = e.detail
+    return state
 
 
 @router.get("/create/stock")
@@ -349,13 +411,20 @@ def edit_script(pid: int, body: Script, user=Depends(current_user), conn: sqlite
 
 
 def _voice_job(conn: sqlite3.Connection, row: sqlite3.Row, params: dict) -> dict:
-    active = conn.execute("SELECT 1 FROM jobs WHERE parent_id=? AND kind='create_voice' AND status IN "
+    active = conn.execute("SELECT 1 FROM jobs WHERE parent_id=? AND kind IN ('create_voice','create_auto') AND status IN "
                           "('queued','running')", (row["id"],)).fetchone()
     if active:
         raise HTTPException(status.HTTP_409_CONFLICT, "A voice is already being processed for this project")
     params = {"source_name": json.loads(row["params"])["source_name"], "credits": 0, **params}
-    jid = conn.execute("INSERT INTO jobs(user_id,mode,kind,params,parent_id) VALUES(?,'create','create_voice',?,?)",
-                       (row["user_id"], json.dumps(params), row["id"])).lastrowid
+    conn.execute("BEGIN IMMEDIATE")  # limit check + insert atomically
+    try:
+        limits.check_can_queue(conn, row["user_id"])
+        jid = conn.execute("INSERT INTO jobs(user_id,mode,kind,params,parent_id) VALUES(?,'create','create_voice',?,?)",
+                           (row["user_id"], json.dumps(params), row["id"])).lastrowid
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
     return serialize(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
 
 
@@ -363,6 +432,7 @@ def _voice_job(conn: sqlite3.Connection, row: sqlite3.Row, params: dict) -> dict
 async def upload_voice(pid: int, file: UploadFile = File(...), user=Depends(current_user),
                        conn: sqlite3.Connection = Depends(db_dep)):
     row = _project(conn, pid, user["id"])
+    limits.check_can_queue(conn, user["id"])  # fail fast, before receiving the file
     part = await _spool(file, VOICE_EXT, MAX_VOICE_MB)
     try:
         try:
@@ -392,6 +462,35 @@ def request_tts(pid: int, body: TTSIn, user=Depends(current_user), conn: sqlite3
     if not ok:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"Text-to-speech is not available: {reason}")
     return _voice_job(conn, row, {"mode": "tts", "voice": body.voice or get_settings().kokoro_voice})
+
+
+def _voice_transcript_path(conn: sqlite3.Connection, pid: int) -> Path:
+    """Word timings of the project's current voice (an own recording, a TTS voice or an auto job's voice)."""
+    v = ready_voice(conn, pid)
+    path = job_dir(pid) / f"voice_{v['id']}.json" if v else None
+    if not path or not path.is_file():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Add a voice first: captions come from the voice")
+    return path
+
+
+@router.get("/create/{pid}/captions")
+def get_captions(pid: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(db_dep)):
+    _project(conn, pid, user["id"])
+    path = _voice_transcript_path(conn, pid)
+    return {**json.loads(path.read_text(encoding="utf-8")), "voice_job_id": int(path.stem.split("_")[1])}
+
+
+@router.patch("/create/{pid}/captions")
+def edit_captions(pid: int, body: TranscriptEdit, user=Depends(current_user),
+                  conn: sqlite3.Connection = Depends(db_dep)):
+    """Fix mis-heard caption words (same rule as CLIP: word count per line fixed, so timing stays exact).
+    The next 'Update video' burns the edited words; the voice itself is unchanged."""
+    _project(conn, pid, user["id"])
+    path = _voice_transcript_path(conn, pid)
+    t = apply_word_edits(json.loads(path.read_text(encoding="utf-8")), body)  # 422 before anything is written
+    keep_original(path, path.with_suffix(".orig.json"))
+    _write_atomic(path, json.dumps(t, ensure_ascii=False, indent=1))
+    return {**t, "voice_job_id": int(path.stem.split("_")[1])}
 
 
 @router.get("/create/{pid}/voice")
@@ -538,8 +637,7 @@ def create_render(pid: int, body: CreateRenderIn, user=Depends(current_user),
     vis = _read(pid, "visuals.json", [])
     if v is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Add a voice first")
-    if not vis:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Add at least one visual first")
+    # no visuals is fine: the render then animates the script automatically
     cost = get_settings().create_credits_per_short
     vparams = json.loads(v["result"])
     params = {"source_name": json.loads(row["params"])["source_name"], "credits": cost,
@@ -547,6 +645,7 @@ def create_render(pid: int, body: CreateRenderIn, user=Depends(current_user),
               "voice_job_id": v["id"], "visuals": vis, "visual_files": [x["file"] for x in vis]}
     conn.execute("BEGIN IMMEDIATE")  # credit check + insert atomically
     try:
+        limits.check_can_queue(conn, user["id"])
         have = credits.available(conn, user["id"])
         if have < cost:
             raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, f"Not enough credits: a Short needs {cost}, you have {have}")
@@ -557,3 +656,38 @@ def create_render(pid: int, body: CreateRenderIn, user=Depends(current_user),
         conn.execute("ROLLBACK")
         raise
     return serialize(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
+
+
+class AutoIn(BaseModel):
+    voice: Literal["hf_alpha", "hf_beta", "hm_omega", "hm_psi"] | None = None
+    caption_script: Literal["original", "roman"] = "roman"
+
+
+def queue_auto(conn: sqlite3.Connection, row: sqlite3.Row, user_id: int, body: AutoIn) -> dict:
+    """One job: AI voice from the script -> graphics (or the user's clips) -> captions -> Short."""
+    ok, reason = tts.available()
+    if not ok:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"Automatic voice is not available: {reason}")
+    if not _read(row["id"], "script.json", None):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Add a script first")
+    cost = get_settings().create_credits_per_short
+    params = {"source_name": json.loads(row["params"])["source_name"], "credits": cost,
+              "caption_script": body.caption_script, "voice": body.voice or get_settings().kokoro_voice}
+    conn.execute("BEGIN IMMEDIATE")  # limit + credit check + insert atomically
+    try:
+        limits.check_can_queue(conn, user_id)
+        have = credits.available(conn, user_id)
+        if have < cost:
+            raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, f"Not enough credits: a Short needs {cost}, you have {have}")
+        jid = conn.execute("INSERT INTO jobs(user_id,mode,kind,params,parent_id) VALUES(?,'create','create_auto',?,?)",
+                           (user_id, json.dumps(params), row["id"])).lastrowid
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    return serialize(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
+
+
+@router.post("/create/{pid}/auto", status_code=201)
+def create_auto(pid: int, body: AutoIn, user=Depends(current_user), conn: sqlite3.Connection = Depends(db_dep)):
+    return queue_auto(conn, _project(conn, pid, user["id"]), user["id"], body)

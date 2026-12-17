@@ -152,3 +152,17 @@ def test_missing_source_fails_readably(client, signup, transcribed_job, db):
     worker.run_once(db)
     job = client.get(f"/jobs/{rid}", headers=h).json()
     assert job["status"] == "failed" and "Source video is missing" in job["error"]
+
+
+def test_framing_is_stored_rendered_and_reported(client, signup, transcribed_job, db):
+    h = signup()
+    jid = transcribed_job(h, seconds=20)
+    r = client.post(f"/jobs/{jid}/render", headers=h, json={"clips": [{"start": 0, "end": 4, "framing": "left"}]})
+    assert r.status_code == 201
+    params = json.loads(db.execute("SELECT params FROM jobs WHERE id=?", (r.json()["id"],)).fetchone()[0])
+    assert params["clips"][0]["framing"] == "left"
+    worker.run_once(db)
+    job = client.get(f"/jobs/{r.json()['id']}", headers=h).json()
+    assert job["status"] == "done" and job["result"]["clips"][0]["framing"] == "left"
+    bad = client.post(f"/jobs/{jid}/render", headers=h, json={"clips": [{"start": 0, "end": 4, "framing": "zoom"}]})
+    assert bad.status_code == 422

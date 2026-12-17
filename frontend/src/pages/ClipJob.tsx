@@ -1,96 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { Icon } from "../components/icons";
 import { PageTitle } from "../components/Layout";
-import { RangePlayer, ShortResult, type RangePlayerHandle } from "../components/media";
+import { RangePlayer, ShortResult, type Framing, type RangePlayerHandle } from "../components/media";
+import { TranscriptEditor } from "../components/TranscriptEditor";
 import { Alert, Badge, Button, Card, EmptyState, ProgressBar, SectionTitle, Segmented, Spinner, StatusBadge } from "../components/ui";
-import { api, ApiError, type Job, type Segment, type Suggestions, type Transcript } from "../lib/api";
+import { api, ApiError, type Job, type Suggestions, type Transcript } from "../lib/api";
 import { active, fmtDuration, fmtTime, useAsync, usePolling } from "../lib/hooks";
 import { useSession } from "../lib/session";
 
 const MIN_LEN = 3;
 const MAX_LEN = 60;
 
-// ---------------------------------------------------------------- transcript editor
-
-function TranscriptEditor({ jobId, transcript, onSaved, onSeek }: {
-  jobId: number; transcript: Transcript; onSaved: (t: Transcript) => void; onSeek: (s: Segment) => void;
-}) {
-  const [edits, setEdits] = useState<Record<number, string>>({});
-  const { busy, error, run } = useAsync();
-  const [saved, setSaved] = useState(false);
-
-  const problems = useMemo(() => {
-    const out: Record<number, string> = {};
-    for (const [id, text] of Object.entries(edits)) {
-      const seg = transcript.segments.find((s) => s.id === Number(id));
-      if (!seg) continue;
-      const n = text.split(/\s+/).filter(Boolean).length;
-      if (n !== seg.words.length) out[seg.id] = `Keep exactly ${seg.words.length} words (now ${n}), so captions stay in sync.`;
-    }
-    return out;
-  }, [edits, transcript]);
-
-  const dirty = Object.keys(edits).length > 0;
-  const save = async () => {
-    const segments = Object.entries(edits).map(([id, text]) => ({ id: Number(id), words: text.split(/\s+/).filter(Boolean) }));
-    const t = await run(() => api<Transcript>(`/jobs/${jobId}/transcript`, { method: "PATCH", json: { segments } }));
-    if (t) {
-      setEdits({});
-      onSaved(t);
-      setSaved(true);
-      window.setTimeout(() => setSaved(false), 2500);
-    }
-  };
-
-  return (
-    <Card>
-      <SectionTitle title="Transcript" hint="Fix misheard words. Each line keeps its number of words so every caption stays on time."
-        right={
-          <div className="flex items-center gap-2">
-            {saved && <span className="flex items-center gap-1 text-sm text-emerald-700"><Icon name="check" className="h-4 w-4" />Saved</span>}
-            <Button onClick={save} disabled={!dirty || Object.keys(problems).length > 0} loading={busy} variant="secondary">Save changes</Button>
-          </div>
-        } />
-      {error && <div className="mb-3"><Alert>{error}</Alert></div>}
-      <ol className="max-h-[32rem] space-y-2 overflow-y-auto pr-1">
-        {transcript.segments.map((s) => {
-          const value = edits[s.id] ?? s.words.map((w) => w.w).join(" ");
-          const problem = problems[s.id];
-          return (
-            <li key={s.id} className="flex gap-2">
-              <button type="button" onClick={() => onSeek(s)} title="Play this line"
-                className="mt-1 h-9 shrink-0 rounded-lg px-2 font-mono text-xs text-slate-600 hover:bg-brand-50 hover:text-brand-700">
-                {fmtTime(s.start)}
-              </button>
-              <div className="flex-1">
-                <label className="sr-only" htmlFor={`seg-${s.id}`}>Line at {fmtTime(s.start)}</label>
-                <textarea id={`seg-${s.id}`} rows={Math.max(1, Math.ceil(value.length / 60))} value={value}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    const original = s.words.map((w) => w.w).join(" ");
-                    setEdits((prev) => {
-                      const next = { ...prev };
-                      if (v === original) delete next[s.id];
-                      else next[s.id] = v;
-                      return next;
-                    });
-                  }}
-                  className={`block w-full resize-y rounded-lg border px-2.5 py-1.5 text-base leading-snug focus:outline-none focus:ring-2 ${
-                    problem ? "border-red-400 focus:ring-red-200" : edits[s.id] !== undefined ? "border-brand-400 bg-brand-50/40 focus:ring-brand-600/20" : "border-transparent hover:border-slate-200 focus:border-brand-600 focus:ring-brand-600/20"}`} />
-                {problem && <p className="mt-1 text-sm text-red-700">{problem}</p>}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-    </Card>
-  );
-}
-
 // ---------------------------------------------------------------- clip picker
 
-interface DraftClip { start: number; end: number; title: string; include: boolean; reason?: string }
+interface DraftClip { start: number; end: number; title: string; include: boolean; reason?: string; framing: Framing }
+
+const FRAMING_OPTIONS: { value: Framing; label: string }[] = [
+  { value: "fit", label: "Fit" }, { value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" },
+];
 
 function NumberBox({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   return (
@@ -103,8 +30,9 @@ function NumberBox({ label, value, onChange }: { label: string; value: number; o
   );
 }
 
-function ClipCard({ clip, index, duration, onChange, onPreview, onRemove }: {
-  clip: DraftClip; index: number; duration: number; onChange: (c: DraftClip) => void; onPreview: () => void; onRemove: () => void;
+function ClipCard({ clip, index, duration, landscape, onChange, onPreview, onRemove }: {
+  clip: DraftClip; index: number; duration: number; landscape: boolean; onChange: (c: DraftClip) => void;
+  onPreview: () => void; onRemove: () => void;
 }) {
   const len = clip.end - clip.start;
   const err = len < MIN_LEN || len > MAX_LEN ? `Must be ${MIN_LEN}-${MAX_LEN} s (now ${len.toFixed(1)} s)` : clip.end > duration + 0.5 ? "Ends after the video" : null;
@@ -126,6 +54,19 @@ function ClipCard({ clip, index, duration, onChange, onPreview, onRemove }: {
             <span className={`pb-2 text-sm font-medium ${err ? "text-red-700" : "text-slate-700"}`}>{len.toFixed(1)} s</span>
           </div>
           {err && <p className="text-sm text-red-700">{err}</p>}
+          {landscape && (
+            // portrait sources already fill the screen; only wide ones need a choice
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-600">Framing</span>
+                <Segmented label={`Clip ${index + 1} framing`} value={clip.framing} onChange={(f) => onChange({ ...clip, framing: f })}
+                  options={FRAMING_OPTIONS} />
+              </div>
+              <p className="text-xs text-slate-500">
+                {clip.framing === "fit" ? "Whole picture, blurred background above and below." : "Fills the screen: keeps the yellow box on the player."}
+              </p>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" icon="play" onClick={onPreview}>Preview</Button>
             <Button variant="ghost" icon="trash" onClick={onRemove} aria-label={`Remove clip ${index + 1}`}>Remove</Button>
@@ -148,6 +89,7 @@ export function ClipJob({ id }: { id: number }) {
   const [sugMeta, setSugMeta] = useState<Omit<Suggestions, "clips"> | null>(null);
   const [clips, setClips] = useState<DraftClip[]>([]);
   const [caption, setCaption] = useState<"original" | "roman">("original");
+  const [playerCrop, setPlayerCrop] = useState<Framing>("fit");
   const suggest = useAsync();
   const render = useAsync();
 
@@ -169,7 +111,7 @@ export function ClipJob({ id }: { id: number }) {
   const applySuggestions = (s: Suggestions) => {
     const { clips: list, ...meta } = s;
     setSugMeta(meta);
-    setClips(list.map((c) => ({ start: c.start, end: c.end, title: c.title, reason: c.reason, include: true })));
+    setClips(list.map((c) => ({ start: c.start, end: c.end, title: c.title, reason: c.reason, include: true, framing: "fit" as Framing })));
   };
 
   const runSuggest = async () => {
@@ -179,11 +121,13 @@ export function ClipJob({ id }: { id: number }) {
 
   const duration = job?.duration ?? 0;
   const chosen = clips.filter((c) => c.include);
+  const isEnglish = transcript?.language === "en";
+  const landscape = !!job?.width && !!job?.height && job.width > job.height;
   const invalid = chosen.some((c) => c.end - c.start < MIN_LEN || c.end - c.start > MAX_LEN || c.end > duration + 0.5);
 
   const startRender = async () => {
     const r = await render.run(() => api<Job>(`/jobs/${id}/render`, {
-      json: { clips: chosen.map(({ start, end, title }) => ({ start, end, title })), caption_script: caption },
+      json: { clips: chosen.map(({ start, end, title, framing }) => ({ start, end, title, framing })), caption_script: isEnglish ? "original" : caption },
     }));
     if (r) {
       await renders.refresh();
@@ -194,7 +138,7 @@ export function ClipJob({ id }: { id: number }) {
   const addClip = () => {
     const t = Math.floor(player.current?.currentTime() ?? 0);
     const end = Math.min(duration, t + 30);
-    setClips([...clips, { start: Math.max(0, end - 30), end, title: "", include: chosen.length < 3 }]);
+    setClips([...clips, { start: Math.max(0, end - 30), end, title: "", include: chosen.length < 3, framing: "fit" }]);
   };
 
   if (jobError) return <Alert>{jobError}</Alert>;
@@ -204,7 +148,8 @@ export function ClipJob({ id }: { id: number }) {
   return (
     <div>
       <PageTitle title={job.source_name || `Video ${id}`}
-        subtitle={<span className="flex flex-wrap items-center gap-2">{fmtDuration(job.duration)} · {job.credits} credit{job.credits === 1 ? "" : "s"} <StatusBadge status={job.status} /></span>} />
+        subtitle={<span className="flex flex-wrap items-center gap-2">{fmtDuration(job.duration)} · {job.credits} credit{job.credits === 1 ? "" : "s"} <StatusBadge status={job.status} />
+          {transcript && <Badge>{isEnglish ? "English" : "Hindi / Hinglish"}</Badge>}</span>} />
 
       {active(job.status) && (
         <Card>
@@ -212,13 +157,19 @@ export function ClipJob({ id }: { id: number }) {
           <p className="mt-3 text-sm text-slate-600">You can leave this page. The job keeps running and shows up on your dashboard.</p>
         </Card>
       )}
+      {done && job.still_video && (
+        <div className="mb-6"><Alert kind="warning">
+          This file has no real video (a still picture or black screen, like a voice note saved as MP4), so your clips will show
+          captions on that picture. To put your own visuals behind a voice recording, use <a className="font-semibold underline" href="#/create">Create a Short</a>.
+        </Alert></div>
+      )}
       {job.status === "failed" && <Alert>{job.error || "Transcription failed."} No credits were used.</Alert>}
 
       {done && (
         // player alone in the left column so it can stay sticky without covering anything; work happens on the right
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <div className="lg:sticky lg:top-28">
-            <RangePlayer ref={player} src={`/jobs/${id}/source`} />
+            <RangePlayer ref={player} src={`/jobs/${id}/source`} crop={playerCrop} />
             <p className="mt-2 text-sm text-slate-600">Click a time in the transcript or "Preview" on a clip to play just that part.</p>
           </div>
           <div className="space-y-6">
@@ -244,8 +195,9 @@ export function ClipJob({ id }: { id: number }) {
               <div className="space-y-3">
                 {clips.map((c, i) => (
                   <ClipCard key={i} clip={c} index={i} duration={duration}
-                    onChange={(nc) => setClips(clips.map((x, j) => (j === i ? nc : x)))}
-                    onPreview={() => player.current?.play(c.start, c.end)}
+                    landscape={landscape}
+                    onChange={(nc) => { setClips(clips.map((x, j) => (j === i ? nc : x))); setPlayerCrop(nc.framing); }}
+                    onPreview={() => { setPlayerCrop(c.framing); player.current?.play(c.start, c.end); }}
                     onRemove={() => setClips(clips.filter((_, j) => j !== i))} />
                 ))}
               </div>
@@ -254,8 +206,13 @@ export function ClipJob({ id }: { id: number }) {
               <div className="mt-6 space-y-3 border-t border-slate-200 pt-5">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-sm font-medium text-slate-800">Captions</span>
-                  <Segmented label="Caption script" value={caption} onChange={setCaption}
-                    options={[{ value: "original", label: "Original (Devanagari)" }, { value: "roman", label: "Roman Hinglish" }]} />
+                  {isEnglish ? (
+                    // nothing to transliterate in an English transcript: captions are exactly what was said
+                    <span className="text-sm text-slate-600">English, as spoken</span>
+                  ) : (
+                    <Segmented label="Caption script" value={caption} onChange={setCaption}
+                      options={[{ value: "original", label: "Original (Devanagari)" }, { value: "roman", label: "Roman Hinglish" }]} />
+                  )}
                 </div>
                 {chosen.length > 3 && <Alert kind="warning">Select at most 3 clips.</Alert>}
                 {render.error && <Alert>{render.error}</Alert>}
@@ -266,7 +223,7 @@ export function ClipJob({ id }: { id: number }) {
               </div>
             </Card>
             {transcript ? (
-              <TranscriptEditor jobId={id} transcript={transcript} onSaved={setTranscript}
+              <TranscriptEditor endpoint={`/jobs/${id}/transcript`} transcript={transcript} onSaved={setTranscript}
                 onSeek={(s) => player.current?.play(s.start, s.end)} />
             ) : (
               <Card><Spinner /></Card>

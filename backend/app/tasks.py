@@ -87,6 +87,7 @@ def render_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
     out, t0 = [], time.monotonic()
     for n, c in enumerate(clips, 1):
         res = render.render_clip(src, words, c["start"], c["end"], render.output_path(job["id"], f"clip_{n}.mp4"),
+                                 framing=c.get("framing", "fit"),  # jobs queued before this field existed: fit
                                  on_progress=_Throttle(conn, job["id"], lo + span * (n - 1), lo + span * n))
         out.append({**c, "duration": round(c["end"] - c["start"], 2), "file": res.path.name,
                     "encoder": res.encoder, "render_seconds": res.seconds, "size_bytes": res.path.stat().st_size,
@@ -97,51 +98,70 @@ def render_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
 
 # ---------------------------------------------------------------- CREATE mode
 
-def _script_text(project_id: int) -> str:
+def _script_lines(project_id: int) -> list[str]:
+    """[hook, *lines, cta] without empties: the order the Short speaks them in."""
     p = job_dir(project_id) / "script.json"
     if not p.is_file():
-        return ""
+        return []
     sc = json.loads(p.read_text(encoding="utf-8"))
-    return " ".join([sc.get("hook", ""), *sc.get("lines", []), sc.get("cta", "")]).strip()
+    return [x.strip() for x in [sc.get("hook", ""), *sc.get("lines", []), sc.get("cta", "")] if x and x.strip()]
 
 
-def create_voice_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
-    """Own recording or Kokoro TTS -> loudness-normalised voice WAV -> Whisper word timestamps."""
+def _script_text(project_id: int) -> str:
+    return " ".join(_script_lines(project_id))
+
+
+class _Span:
+    """Map a step's own 0-100 progress into [lo, hi] of the job's bar (an auto job runs several steps)."""
+
+    def __init__(self, conn, job_id, lo, hi):
+        self.conn, self.job_id, self.lo, self.hi = conn, job_id, lo, hi
+
+    def at(self, pct: float) -> None:
+        set_progress(self.conn, self.job_id, self.lo + (self.hi - self.lo) * pct / 100)
+
+    def throttle(self, a: float, b: float) -> "_Throttle":
+        return _Throttle(self.conn, self.job_id, self.lo + (self.hi - self.lo) * a / 100,
+                         self.lo + (self.hi - self.lo) * b / 100)
+
+
+def make_voice(conn, jid: int, pid: int, mode: str, *, input_path: str | None = None, voice: str | None = None,
+               span: "_Span") -> dict:
+    """Own recording or Kokoro TTS -> loudness-normalised voice_<jid>.wav -> Whisper words voice_<jid>.json."""
+    from . import tts
     from .config import get_settings
     from .media import extract_wav, normalize_voice, probe
-    from . import tts
 
-    params = json.loads(job["params"])
-    pid, jid = job["parent_id"], job["id"]
     d = job_dir(pid)
-    script = _script_text(pid)
-    extra: dict = {"source": params["mode"]}
-    set_progress(conn, jid, 2)
-    if params["mode"] == "tts":
-        if not script:
+    lines = _script_lines(pid)
+    script = " ".join(lines)
+    extra: dict = {"source": mode}
+    span.at(2)
+    if mode == "tts":
+        if not lines:
             raise RuntimeError("The project has no script to read")
         raw = d / f"voice_tts_{jid}.wav"
-        info = tts.synthesize(script, raw, voice=params.get("voice"))
+        info = tts.synthesize(lines, raw, voice=voice)  # line by line, with a pause between lines
         extra.update(voice=info["voice"], tts_lang=info["lang"], tts_input=info["input_script"],
                      synth_seconds=info["synth_seconds"], warning=info["warning"])
     else:
-        raw = Path(params["input_path"])
+        raw = Path(input_path or "")
         if not raw.is_file():
             raise RuntimeError("The uploaded recording is missing on the server")
-    set_progress(conn, jid, 30)
-    voice = d / f"voice_{jid}.wav"
-    normalize_voice(raw, voice)
-    duration = probe(voice).duration
+    span.at(30)
+    out = d / f"voice_{jid}.wav"
+    normalize_voice(raw, out)
+    duration = probe(out).duration
     limit = get_settings().max_voice_seconds
     if duration < 1.0:
         raise RuntimeError("The voice is empty after removing silence")
     if duration > limit + 1:
         raise RuntimeError(f"The voice is {duration:.0f} s long; a Short can be at most {limit} s")
     w16 = d / f"voice_{jid}_16k.wav"
-    extract_wav(voice, w16)
-    set_progress(conn, jid, 40)
+    extract_wav(out, w16)
+    span.at(40)
     try:
-        t = transcribe.transcribe(w16, on_progress=_Throttle(conn, jid, 40, 98), initial_prompt=script[:800] or None)
+        t = transcribe.transcribe(w16, on_progress=span.throttle(40, 98), initial_prompt=script[:800] or None)
     finally:
         w16.unlink(missing_ok=True)
     words = sum(len(s["words"]) for s in t["segments"])
@@ -151,41 +171,81 @@ def create_voice_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
     return {"duration": round(duration, 2), "word_count": words, **extra}
 
 
-def create_render_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
-    """Visuals + voice + shared caption engine -> one 1080x1920 Short. Charges credits on success only."""
-    params = json.loads(job["params"])
-    pid, jid = job["parent_id"], job["id"]
+def make_short(conn, jid: int, pid: int, *, voice_job_id: int, visuals: list[dict], caption_script: str | None,
+               title: str, span: "_Span") -> dict:
+    """Visuals (own clips, or automatic title graphics when there are none) + voice + captions -> short.mp4."""
+    from . import motion
+    from .media import probe
+
     d = job_dir(pid)
-    vj = params["voice_job_id"]
-    voice, tpath = d / f"voice_{vj}.wav", d / f"voice_{vj}.json"
+    voice, tpath = d / f"voice_{voice_job_id}.wav", d / f"voice_{voice_job_id}.json"
     if not voice.is_file() or not tpath.is_file():
         raise RuntimeError("The voice track is missing on the server (files are deleted after 48 h)")
     t = json.loads(tpath.read_text(encoding="utf-8"))
     words = render.words_from_transcript(t)
-    from .media import probe
     duration = probe(voice).duration
+    extra: dict = {}
+
+    if visuals:
+        clips = [render.Visual(d / v["file"], v["width"], v["height"]) for v in visuals]
+        segs = t["segments"]
+        boundaries = [(a["end"] + b["start"]) / 2 for a, b in zip(segs, segs[1:])]  # pauses between lines
+        extra["visuals_mode"] = "own"
+    else:  # nothing uploaded: animate the script, one title scene per line, timed to this voice
+        lines = _script_lines(pid) or [title]
+        span.at(2)
+        heads, method = motion.headlines(lines)
+        times = motion.line_times(lines, words, duration)
+        span.at(10)
+        auto = motion.render_motion(lines, heads, times, render.output_path(jid, "graphics.mp4"))
+        clips, boundaries = [render.Visual(auto, motion.W, motion.H)], []
+        extra.update(visuals_mode="auto", headlines=heads, headline_method=method)
+    span.at(30)
 
     translit_method = None
-    if params.get("caption_script") == "roman":
-        set_progress(conn, jid, 1)
+    if caption_script == "roman":
         roman, translit_method = translit.to_roman([w.text for w in words])
         words = [render.Word(r, w.start, w.end) for r, w in zip(roman, words)]
-
-    segs = t["segments"]
-    boundaries = [(a["end"] + b["start"]) / 2 for a, b in zip(segs, segs[1:])]  # pauses between lines
-    visuals = [render.Visual(d / v["file"], v["width"], v["height"]) for v in params["visuals"]]
-    set_progress(conn, jid, 5)
-    res, pieces = render.render_short(visuals, voice, duration, words, boundaries,
-                                      render.output_path(jid, "short.mp4"),
-                                      on_progress=_Throttle(conn, jid, 5, 99))
-    credits.charge_job(conn, job["user_id"], jid, int(params["credits"]))  # only on success, once
-    attribution = [v["attribution"] for v in params["visuals"] if v.get("attribution")]
+    span.at(35)
+    res, pieces = render.render_short(clips, voice, duration, words, boundaries, render.output_path(jid, "short.mp4"),
+                                      on_progress=span.throttle(35, 99))
+    attribution = [v["attribution"] for v in visuals if v.get("attribution")]
     return {
         "clips": [{"file": res.path.name, "start": 0.0, "end": round(duration, 2), "duration": round(duration, 2),
-                   "title": params.get("source_name", ""), "encoder": res.encoder, "render_seconds": res.seconds,
+                   "title": title, "encoder": res.encoder, "render_seconds": res.seconds,
                    "size_bytes": res.path.stat().st_size,
                    **({"fallback_reason": res.fallback_reason} if res.fallback_reason else {})}],
-        "caption_script": params.get("caption_script"), "translit_method": translit_method,
+        "caption_script": caption_script, "translit_method": translit_method,
         "render_seconds": res.seconds, "attribution": attribution,
-        "cuts": [{"start": a, "end": b} for a, b in pieces],
+        "cuts": [{"start": a, "end": b} for a, b in pieces], **extra,
     }
+
+
+def create_voice_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
+    params = json.loads(job["params"])
+    return make_voice(conn, job["id"], job["parent_id"], params["mode"], input_path=params.get("input_path"),
+                      voice=params.get("voice"), span=_Span(conn, job["id"], 0, 100))
+
+
+def create_render_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
+    """Charges credits on success only."""
+    params = json.loads(job["params"])
+    res = make_short(conn, job["id"], job["parent_id"], voice_job_id=params["voice_job_id"],
+                     visuals=params["visuals"], caption_script=params.get("caption_script"),
+                     title=params.get("source_name", ""), span=_Span(conn, job["id"], 0, 100))
+    credits.charge_job(conn, job["user_id"], job["id"], int(params["credits"]))  # only on success, once
+    return res
+
+
+def create_auto_job(conn: sqlite3.Connection, job: sqlite3.Row) -> dict:
+    """The one-click path: AI voice from the script -> graphics (or the user's clips) -> captions -> Short.
+    The voice is stored under this job's id, so it becomes the project's current voice for later edits."""
+    params = json.loads(job["params"])
+    jid, pid = job["id"], job["parent_id"]
+    v = make_voice(conn, jid, pid, "tts", voice=params.get("voice"), span=_Span(conn, jid, 0, 40))
+    visuals = json.loads((job_dir(pid) / "visuals.json").read_text(encoding="utf-8")) \
+        if (job_dir(pid) / "visuals.json").is_file() else []
+    res = make_short(conn, jid, pid, voice_job_id=jid, visuals=visuals, caption_script=params.get("caption_script"),
+                     title=params.get("source_name", ""), span=_Span(conn, jid, 40, 100))
+    credits.charge_job(conn, job["user_id"], jid, int(params["credits"]))  # only on success, once
+    return {**res, **v}  # voice fields (duration, source, voice, warning) at the top, like a voice job

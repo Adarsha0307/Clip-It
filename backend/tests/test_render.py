@@ -236,3 +236,105 @@ def test_plan_cuts_never_negative_when_voice_is_shorter_than_min_pieces():
         assert len(pieces) == n and pieces[0][0] == 0 and pieces[-1][1] == dur
         assert all(b - a > 0 for a, b in pieces), pieces
         assert all(p1[1] == p2[0] for p1, p2 in zip(pieces, pieces[1:]))
+
+
+# ---------------------------------------------------------------- frame rate (caption sync)
+
+def _src(tmp_path, fps, seconds=3, name=None):
+    out = tmp_path / (name or f"src_{fps}fps.mp4")
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=black:s=320x240:r={fps}:d={seconds}",
+                    "-f", "lavfi", "-i", f"sine=d={seconds}", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest", str(out)], check=True)
+    return out
+
+
+def _fps(path):
+    from app.media import probe
+
+    return probe(path).fps
+
+
+def test_output_fps_rule():
+    assert render.output_fps(None) == 30
+    assert render.output_fps(1.0) == 30
+    assert render.output_fps(23.9) == 30
+    assert render.output_fps(23.976) == 30
+    assert render.output_fps(24.0) is None and render.output_fps(25.0) is None and render.output_fps(29.97) is None
+
+
+def test_probe_reads_frame_rate(tmp_path):
+    from app.media import _rate
+
+    assert _rate("30000/1001") == pytest.approx(29.97, abs=0.01)
+    assert _rate("0/0") is None and _rate(None) is None and _rate("abc") is None
+    assert _fps(_src(tmp_path, 25)) == pytest.approx(25)
+
+
+def test_one_fps_source_still_gets_word_synced_captions(tmp_path):
+    """Bug: a WhatsApp voice note converted to a 1 fps black video was rendered at 1 fps, so word-by-word
+    captions could only change once a second and lagged behind the voice. Low-fps sources now render at 30."""
+    src = _src(tmp_path, 1)
+    words = [Word("ALPHA", 0.0, 0.45), Word("BRAVO", 0.5, 0.95), Word("CHARLIE", 1.0, 1.45)]
+    res = render.render_clip(src, words, 0, 3, tmp_path / "c.mp4", force_x264=True, fonts_dir=None)
+    assert _fps(res.path) == pytest.approx(30)
+    a, b = _frame_rgb(res.path, 0.2), _frame_rgb(res.path, 0.7)  # same source frame, different active word
+    assert _yellow_pixels(a) > 200 and _yellow_pixels(b) > 200
+    assert a != b, "caption did not change between 0.2 s and 0.7 s"
+
+
+def test_normal_frame_rate_is_kept(tmp_path):
+    res = render.render_clip(_src(tmp_path, 25, seconds=2), _words(2), 0, 2, tmp_path / "c.mp4",
+                             force_x264=True, fonts_dir=None)
+    assert _fps(res.path) == pytest.approx(25)  # no re-timing judder for normal footage
+
+
+# ---------------------------------------------------------------- framing (fit / left / center / right)
+
+def _two_colour_src(tmp_path, seconds=2):
+    """1280x720: left half red, right half blue - so we can see which side a crop kept."""
+    out = tmp_path / "halves.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error",
+                    "-f", "lavfi", "-i", f"color=c=red:s=640x720:r=25:d={seconds}",
+                    "-f", "lavfi", "-i", f"color=c=blue:s=640x720:r=25:d={seconds}",
+                    "-f", "lavfi", "-i", f"sine=d={seconds}",
+                    "-filter_complex", "[0][1]hstack=2[v]", "-map", "[v]", "-map", "2:a",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(out)], check=True)
+    return out
+
+
+def _mostly(rgb: bytes) -> str:
+    r = sum(rgb[i] for i in range(0, len(rgb), 3))
+    b = sum(rgb[i + 2] for i in range(0, len(rgb), 3))
+    return "red" if r > 3 * b else "blue" if b > 3 * r else "mixed"
+
+
+@pytest.mark.parametrize("framing,expected", [("left", "red"), ("right", "blue"), ("center", "mixed")])
+def test_crop_framing_keeps_the_chosen_side(tmp_path, framing, expected):
+    src = _two_colour_src(tmp_path)
+    res = render.render_clip(src, [], 0, 2, tmp_path / f"{framing}.mp4", force_x264=True, fonts_dir=None, framing=framing)
+    info = probe(res.path)
+    assert (info.width, info.height) == (1080, 1920)
+    assert _mostly(_frame_rgb(res.path, 1.0)) == expected
+
+
+def test_fit_framing_shows_both_sides_with_background(tmp_path):
+    res = render.render_clip(_two_colour_src(tmp_path), [], 0, 2, tmp_path / "fit.mp4", force_x264=True, fonts_dir=None)
+    assert _mostly(_frame_rgb(res.path, 1.0)) == "mixed"
+
+
+def test_crop_filtergraph_and_bad_framing(tmp_path):
+    g = render.build_filtergraph(Path(r"D:\w\c.ass"), None, None, "right")
+    assert "crop=1080:1920:in_w-out_w:(in_h-out_h)/2" in g and "boxblur" not in g
+    with pytest.raises(MediaError, match="Unknown framing"):
+        render.render_clip(_two_colour_src(tmp_path), [], 0, 1, tmp_path / "x.mp4", framing="diagonal")
+
+
+def test_rotated_phone_video_reported_as_portrait(tmp_path):
+    """Bug: a phone video filmed upright (stored 1920x1080 + a 90 degree rotation flag) was reported as
+    landscape, so it was labelled 'Landscape' and treated as wide footage."""
+    plain = _src(tmp_path, 25, seconds=1)
+    rotated = tmp_path / "rotated.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-display_rotation", "90", "-i", str(plain),
+                    "-c", "copy", str(rotated)], check=True)
+    assert (probe(plain).width, probe(plain).height) == (320, 240)
+    assert (probe(rotated).width, probe(rotated).height) == (240, 320)

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .config import BACKEND_DIR, get_settings
-from .media import _NO_WINDOW, MediaError
+from .media import _NO_WINDOW, MediaError, probe
 
 OUT_W, OUT_H = 1080, 1920
 MAX_CHUNK_WORDS = 4
@@ -131,8 +131,17 @@ def build_ass(words: list[Word], width: int = OUT_W, height: int = OUT_H) -> str
             if end <= w.start:
                 end = w.start + 0.01
             parts = [f"{{\\c{YELLOW}&}}{t}{{\\c{WHITE}&}}" if j == i else t for j, t in enumerate(texts)]
-            lines.append(f"Dialogue: 0,{ass_time(w.start)},{ass_time(end)},{style_name},,0,0,0,,{' '.join(parts)}")
+            lines.append(f"Dialogue: 0,{ass_time(w.start)},{ass_time(end)},{style_name},,0,0,0,,{_join(texts, parts)}")
     return "\n".join(lines) + "\n"
+
+
+def _join(texts: list[str], parts: list[str]) -> str:
+    """Words with spaces, except before a word Whisper split off with a leading hyphen ('50', '-30', '-20'
+    shows as 50-30-20, not '50 -30 -20')."""
+    out = parts[0] if parts else ""
+    for t, p in zip(texts[1:], parts[1:]):
+        out += ("" if t.startswith("-") else " ") + p
+    return out
 
 
 # ---------------------------------------------------------------- ffmpeg
@@ -149,14 +158,34 @@ def escape_filter_path(path: Path) -> str:
     return s
 
 
-def build_filtergraph(ass_path: Path, fonts_dir: Path | None) -> str:
-    """Blurred, cropped full-frame background + the whole source scaled to fit, centred; captions on top."""
+MIN_FPS = 24     # below this, word-by-word captions visibly lag (a 1 fps source updated them once a second)
+LOW_FPS_OUT = 30
+
+
+def output_fps(source_fps: float | None) -> int | None:
+    """Frame rate to force, or None to keep the source's (re-timing 24/25 fps footage to 30 would judder)."""
+    return LOW_FPS_OUT if source_fps is None or source_fps < MIN_FPS else None
+
+
+FRAMINGS = ("fit", "left", "center", "right")
+CROP_X = {"left": "0", "center": "(in_w-out_w)/2", "right": "in_w-out_w"}
+
+
+def build_filtergraph(ass_path: Path, fonts_dir: Path | None, out_fps: int | None = None,
+                      framing: str = "fit") -> str:
+    """fit: blurred full-frame background + the whole source scaled to fit, centred.
+    left/center/right: fill the 9:16 frame and keep that part of a wider source (e.g. one podcast speaker).
+    Captions on top either way."""
     subs = f"subtitles=filename={escape_filter_path(ass_path)}"
     if fonts_dir and fonts_dir.is_dir():
         subs += f":fontsdir={escape_filter_path(fonts_dir)}"
+    fps = f"fps={out_fps}," if out_fps else ""
+    if framing in CROP_X:
+        return (f"[0:v]{fps}scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,"
+                f"crop={OUT_W}:{OUT_H}:{CROP_X[framing]}:(in_h-out_h)/2,setsar=1,{subs},format=yuv420p[v]")
     # blur at quarter size: same look, ~16x cheaper than gblur at 1080x1920
     return (
-        "[0:v]split=2[bg][fg];"
+        f"[0:v]{fps}split=2[bg][fg];"
         f"[bg]scale={OUT_W // 4}:{OUT_H // 4}:force_original_aspect_ratio=increase,"
         f"crop={OUT_W // 4}:{OUT_H // 4},boxblur=12:2,scale={OUT_W}:{OUT_H},setsar=1[bgb];"
         f"[fg]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease,setsar=1[fgs];"
@@ -172,11 +201,12 @@ ENCODER_ARGS = {
 
 
 def ffmpeg_args(src: Path, start: float, duration: float, ass_path: Path, out: Path,
-                encoder: str, fonts_dir: Path | None = None) -> list[str]:
+                encoder: str, fonts_dir: Path | None = None, out_fps: int | None = None,
+                framing: str = "fit") -> list[str]:
     return [
         "ffmpeg", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats",
         "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(src),  # input seek: fast, timestamps start at 0
-        "-filter_complex", build_filtergraph(ass_path, fonts_dir),
+        "-filter_complex", build_filtergraph(ass_path, fonts_dir, out_fps, framing),
         "-map", "[v]", "-map", "0:a:0?",
         *ENCODER_ARGS[encoder],
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
@@ -211,7 +241,7 @@ class RenderResult:
 
 
 def render_clip(src: Path, words: list[Word], start: float, end: float, out: Path, *,
-                force_x264: bool = False, fonts_dir: Path | None = FONTS_DIR,
+                force_x264: bool = False, fonts_dir: Path | None = FONTS_DIR, framing: str = "fit",
                 on_progress: Callable[[float], None] | None = None) -> RenderResult:
     """Render [start, end] of src as a 1080x1920 captioned clip. `words` use source timestamps.
 
@@ -226,8 +256,10 @@ def render_clip(src: Path, words: list[Word], start: float, end: float, out: Pat
     out.parent.mkdir(parents=True, exist_ok=True)
     ass_path = out.with_suffix(".ass")
     ass_path.write_text(build_ass(clip_words(words, start, end)), encoding="utf-8")
-
-    return _encode(lambda enc: ffmpeg_args(src, start, duration, ass_path, out, enc, fonts_dir),
+    if framing not in FRAMINGS:
+        raise MediaError(f"Unknown framing {framing!r}")
+    out_fps = output_fps(probe(src).fps)
+    return _encode(lambda enc: ffmpeg_args(src, start, duration, ass_path, out, enc, fonts_dir, out_fps, framing),
                    out, duration, on_progress, force_x264)
 
 

@@ -69,6 +69,7 @@ def test_insufficient_credits_rejected(client, signup, make_video, db, monkeypat
 
 def test_reserved_credits_block_parallel_overspend(client, signup, make_video, monkeypatch):
     monkeypatch.setenv("CLIP_CREDITS_PER_MINUTE", "20")
+    monkeypatch.setenv("MAX_ACTIVE_JOBS", "5")  # isolate the credit check from the one-active-job limit
     config.get_settings.cache_clear()
     h = signup()
     v = make_video(2)
@@ -86,7 +87,9 @@ def test_wrong_owner_gets_404(client, signup, make_video):
     assert client.get("/jobs/999999", headers=alice).json()["detail"] == "Job not found"  # same as missing
 
 
-def test_list_shows_only_own_jobs_newest_first(client, signup, make_video):
+def test_list_shows_only_own_jobs_newest_first(client, signup, make_video, monkeypatch):
+    monkeypatch.setenv("MAX_ACTIVE_JOBS", "5")  # two queued uploads for one user
+    config.get_settings.cache_clear()
     alice, bob = signup(), signup()
     v = make_video(2)
     a1 = _upload(client, alice, v).json()["id"]
@@ -105,3 +108,21 @@ def test_job_api_never_leaks_server_paths(client, signup, make_video):
 def test_upload_requires_auth(client, make_video):
     with open(make_video(2), "rb") as f:
         assert client.post("/jobs", files={"file": ("v.mp4", f, "video/mp4")}).status_code == 401
+
+
+def test_still_picture_upload_is_flagged(client, signup, make_video, monkeypatch, tmp_path):
+    """A voice note saved as MP4 (1 fps black picture) is accepted but flagged, so the page can explain
+    that the clips will be captions on a still picture."""
+    import subprocess
+
+    monkeypatch.setenv("MAX_ACTIVE_JOBS", "5")
+    config.get_settings.cache_clear()
+    h = signup()
+    still = tmp_path / "voice_note.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=1:d=4",
+                    "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    "-shortest", str(still)], check=True)
+    j = _upload(client, h, still).json()
+    assert j["still_video"] is True and (j["width"], j["height"]) == (320, 240)
+    normal = _upload(client, h, make_video(2)).json()
+    assert normal["still_video"] is False

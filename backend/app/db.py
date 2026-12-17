@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     result       TEXT NOT NULL DEFAULT '{}',   -- JSON (paths, attribution, ...)
     error        TEXT,
     parent_id    INTEGER REFERENCES jobs(id),
+    attempts     INTEGER NOT NULL DEFAULT 0,  -- times claimed by the worker (stuck-job recovery)
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     started_at   TEXT,
     finished_at  TEXT,
@@ -96,8 +97,16 @@ def init_db(db_path: Path | None = None) -> None:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA)
+        _migrate(conn)
     finally:
         conn.close()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Additive column migrations for databases created by earlier versions (the live clipper.db)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+    if "attempts" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
 
 
 @contextmanager

@@ -122,13 +122,16 @@ export interface Attribution {
 export interface Job {
   id: number;
   mode: "clip" | "create";
-  kind: "transcribe" | "render" | "create_script" | "create_voice" | "create_render";
+  kind: "transcribe" | "render" | "create_script" | "create_voice" | "create_render" | "create_auto";
   status: JobStatus;
   progress: number;
   error: string | null;
   source_name: string | null;
   duration: number | null;
   credits: number | null;
+  width?: number | null;
+  height?: number | null;
+  still_video?: boolean;
   parent_id: number | null;
   result: {
     word_count?: number;
@@ -143,6 +146,8 @@ export interface Job {
     source?: string;
     voice?: string;
     warning?: string;
+    visuals_mode?: "auto" | "own";
+    headlines?: string[];
   };
   created_at: string;
   finished_at: string | null;
@@ -215,6 +220,7 @@ export interface Project {
   topic: string;
   tone: string;
   length_seconds: number;
+  pasted?: boolean;
   script: Script | null;
   script_words: number;
   max_words: number;

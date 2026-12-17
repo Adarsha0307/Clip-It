@@ -19,13 +19,21 @@ HOOK_WORDS = re.compile(
     r"important|problem|truth)\b|क्या|क्यों|कैसे|कौन|कब|सच|गलती|ग़लती|राज़|राज|ज़रूरी|जरूरी|समस्या", re.I)
 
 
+SENTENCE_END = re.compile(r"[.?!।॥][\"')\]]*$")
+PAUSE_S = 0.7        # a pause this long also ends a sentence (Hindi transcripts often have no punctuation)
+START_SNAP_S = 6.0   # how far a clip start may move to land on a sentence start
+PUNCT_MIN_RATIO = 0.03  # >= 1 sentence mark per ~33 words: the transcript is punctuated
+
+
 @dataclass
 class W:
     text: str
     start: float
     end: float
     seg: int          # segment index
-    seg_end: bool     # last word of its segment (sentence-ish boundary)
+    seg_end: bool     # last word of its Whisper segment (a line break, often mid-sentence)
+    sent_end: bool = False    # ends a sentence: punctuation, a long pause, or the very last word
+    sent_start: bool = False  # first word of a sentence
 
 
 def flat_words(transcript: dict) -> list[W]:
@@ -34,7 +42,26 @@ def flat_words(transcript: dict) -> list[W]:
         ws = [w for w in seg.get("words", []) if str(w.get("w", "")).strip()]
         for k, w in enumerate(ws):
             out.append(W(str(w["w"]).strip(), float(w["start"]), float(w["end"]), si, k == len(ws) - 1))
+    # A punctuated transcript (English, now) marks real sentences, so an unpunctuated line break is mid-sentence.
+    # With (almost) no punctuation (common in Hindi output) line breaks are the best sentence marks there are.
+    punctuated = sum(bool(SENTENCE_END.search(w.text)) for w in out) >= max(3, len(out) * PUNCT_MIN_RATIO)
+    for i, w in enumerate(out):
+        nxt = out[i + 1] if i + 1 < len(out) else None
+        w.sent_end = (nxt is None or bool(SENTENCE_END.search(w.text)) or nxt.start - w.end >= PAUSE_S
+                      or (w.seg_end and not punctuated))
+        w.sent_start = i == 0 or out[i - 1].sent_end
     return out
+
+
+def start_quality(ws: list[W], i: int) -> int:
+    """2 = starts a sentence, 1 = starts a Whisper line, 0 = mid-sentence."""
+    if ws[i].sent_start:
+        return 2
+    return 1 if ws[i - 1].seg_end else 0
+
+
+def end_quality(ws: list[W], i: int) -> int:
+    return 2 if ws[i].sent_end else 1 if ws[i].seg_end else 0
 
 
 # ---------------------------------------------------------------- window fitting
@@ -59,14 +86,24 @@ def fit_window(ws: list[W], a: int, b: int) -> tuple[int, int] | None:
         a -= 1
     if not (MIN_LEN - EPS <= _dur(ws, a, b) <= MAX_LEN + EPS):
         return None
-    if not ws[b].seg_end:  # move the end to the nearest sentence end that keeps 20-60 s
+    # start on a sentence start (within a few seconds), not mid-sentence ("button... none... okay")
+    if start_quality(ws, a) < 2:
+        lo = bisect.bisect_left([w.start for w in ws], ws[a].start - START_SNAP_S)
+        cands = [j for j in range(lo, n) if ws[j].start <= ws[a].start + START_SNAP_S and j <= b
+                 and start_quality(ws, j) > start_quality(ws, a) and _dur(ws, j, b) <= MAX_LEN + EPS
+                 and _dur(ws, j, min(n - 1, b + 200)) >= MIN_LEN - EPS]
+        if cands:
+            a = max(cands, key=lambda j: (start_quality(ws, j), -abs(ws[j].start - ws[a].start)))
+    # end on the best boundary that keeps 20-60 s: a sentence end, else a line break, nearest the target
+    if end_quality(ws, b) < 2 or _dur(ws, a, b) < MIN_LEN - EPS:
         cands, j = [], a
         while j < n and _dur(ws, a, j) <= MAX_LEN + EPS:  # only words inside the 60 s window
-            if ws[j].seg_end and _dur(ws, a, j) >= MIN_LEN - EPS:
+            if _dur(ws, a, j) >= MIN_LEN - EPS:
                 cands.append(j)
             j += 1
-        if cands:
-            b = min(cands, key=lambda j: abs(ws[j].end - ws[b].end))
+        if not cands:
+            return None
+        b = max(cands, key=lambda j: (end_quality(ws, j), -abs(ws[j].end - ws[b].end)))
     return a, b
 
 
@@ -91,7 +128,7 @@ def _score(ws: list[W], a: int, b: int) -> float:
     pauses = sum(max(0.0, ws[i + 1].start - ws[i].end - 1.0) for i in range(a, b))
     opening = " ".join(w.text for w in ws[a:min(b + 1, a + 12)])
     hook = 1.0 if ("?" in opening or HOOK_WORDS.search(opening)) else 0.0
-    starts_clean = 0.3 if a == 0 or ws[a - 1].seg_end else 0.0
+    starts_clean = {2: 0.5, 1: 0.2, 0: 0.0}[start_quality(ws, a)]
     sweet = 0.3 if 30 <= d <= 50 else 0.0
     return words / d - 0.4 * pauses / d * 10 + hook + starts_clean + sweet
 
@@ -103,7 +140,7 @@ def heuristic(ws: list[W], want: int = WANT, chosen: list[tuple[int, int]] | Non
     k_max = want - len(chosen)
     if k_max <= 0:
         return []
-    starts = [i for i in range(len(ws)) if i == 0 or ws[i - 1].seg_end]
+    starts = [i for i in range(len(ws)) if start_quality(ws, i) >= 1]  # sentence or line starts only
     cands = set()
     for a in starts:
         for target in (22.0, 30.0, 45.0, 58.0):

@@ -74,32 +74,73 @@ EXAMPLE = ("Convert to Devanagari:\nYeh tip really helps in digestion, aur batte
 def to_devanagari(text: str) -> str | None:
     user = f'Convert to Devanagari:\n{text}\nReturn exactly: {{"devanagari": "..."}}'
     try:
-        return llm.chat_json(SYSTEM, user, _validate_deva(text), temperature=0.0, examples=[EXAMPLE])
+        return llm.chat_json(SYSTEM, user, _validate_deva(text), temperature=0.0, examples=[EXAMPLE], timeout=OPTIONAL_AI_TIMEOUT_S)
     except llm.LLMError as e:
         log.warning("Devanagari conversion failed: %s", e)
         return None
 
 
-def synthesize(text: str, out_wav: Path, voice: str | None = None, speed: float = 1.0) -> dict:
-    """Write a mono 16-bit WAV. Returns {voice, lang, input_script, seconds, synth_seconds, warning}."""
+LINE_PAUSE_S = 0.35  # silence between script lines: natural pauses, and clear cut points for the visuals
+# optional AI step (it has a fallback): if Ollama hangs, give up sooner (an update once made loads hang 100 s)
+OPTIONAL_AI_TIMEOUT_S = 60
+
+
+def to_devanagari_lines(lines: list[str]) -> list[str] | None:
+    """All lines in one LLM call; each line checked like to_devanagari. None if the LLM can't do it."""
+    import json
+
+    def validate(obj) -> list[str]:
+        out = obj["lines"]
+        if not isinstance(out, list) or len(out) != len(lines):
+            raise ValueError(f"'lines' must be a list of exactly {len(lines)} strings")
+        return [_validate_deva(src)({"devanagari": d}) for src, d in zip(lines, out)]
+
+    user = (f"Convert each line to Devanagari:\n{json.dumps(lines, ensure_ascii=False)}\n"
+            f'Return exactly: {{"lines": [...{len(lines)} strings...]}}')
+    try:
+        return llm.chat_json(SYSTEM, user, validate, temperature=0.0, examples=[EXAMPLE], timeout=OPTIONAL_AI_TIMEOUT_S)
+    except llm.LLMError as e:
+        log.warning("Devanagari conversion failed: %s", e)
+        return None
+
+
+def synthesize(text: str | list[str], out_wav: Path, voice: str | None = None, speed: float = 1.0) -> dict:
+    """Write a mono 16-bit WAV. `text` may be a list of script lines: each is read separately with a short
+    pause between (better pacing than one long block). Returns {voice, lang, input_script, seconds, ...}."""
     ok, reason = available()
     if not ok:
         raise RuntimeError(f"Text-to-speech is not available: {reason}")
     voice = voice or get_settings().kokoro_voice
     if voice not in HINDI_VOICES:
         raise RuntimeError(f"Unknown voice {voice!r}")
-    deva = text if DEVA.search(text) and not LATIN.search(text) else to_devanagari(text)
+    lines = [text] if isinstance(text, str) else [l for l in text if l.strip()]
+    if not lines:
+        raise RuntimeError("There is no text to read")
+    joined = " ".join(lines)
+    if DEVA.search(joined) and not LATIN.search(joined):
+        deva = lines
+    elif len(lines) == 1:
+        one = to_devanagari(lines[0])
+        deva = [one] if one else None
+    else:
+        deva = to_devanagari_lines(lines)
     warning = QUALITY_NOTE
     if deva:
-        tts_text, lang, script = deva, "hi", "devanagari"
+        tts_lines, lang, script = deva, "hi", "devanagari"
     else:  # the LLM could not convert: Roman through the English phonemizer, noticeably worse
-        tts_text, lang, script = text, "en-us", "roman"
+        tts_lines, lang, script = lines, "en-us", "roman"
         warning = ("Could not convert the script to Devanagari, so the voice reads Roman text with an English "
                    "accent. " + QUALITY_NOTE)
     import numpy as np
 
     t0 = time.monotonic()
-    samples, sr = _get().create(tts_text, voice=voice, speed=speed, lang=lang)
+    parts, sr = [], 24000
+    for i, line in enumerate(tts_lines):
+        s, sr = _get().create(line, voice=voice, speed=speed, lang=lang)
+        parts.append(np.asarray(s, dtype=np.float32))
+        if i < len(tts_lines) - 1:
+            parts.append(np.zeros(int(sr * LINE_PAUSE_S), dtype=np.float32))
+    samples = np.concatenate(parts)
     pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
     with wave.open(str(out_wav), "wb") as w:
         w.setnchannels(1)

@@ -19,6 +19,32 @@ class ProbeResult:
     has_video: bool
     width: int | None
     height: int | None
+    fps: float | None = None  # average frame rate of the video stream
+
+
+def _rate(text: str | None) -> float | None:
+    """ffprobe rates look like '30000/1001' or '25/1'; '0/0' means unknown."""
+    try:
+        num, _, den = (text or "").partition("/")
+        value = float(num) / float(den or 1)
+        return value if value > 0 else None
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def _rotation(stream: dict) -> int:
+    """Clockwise display rotation in degrees (0/90/180/270) from the display matrix or the old 'rotate' tag."""
+    deg = 0.0
+    for sd in stream.get("side_data_list") or []:
+        if "rotation" in sd:
+            deg = float(sd["rotation"])
+            break
+    else:
+        try:
+            deg = float((stream.get("tags") or {}).get("rotate", 0))
+        except ValueError:
+            deg = 0.0
+    return int(round(deg)) % 360
 
 
 def run(args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess:
@@ -43,12 +69,16 @@ def probe(path: Path) -> ProbeResult:
         raise MediaError("Not a readable video file")
     video = next((s for s in streams if s.get("codec_type") == "video" and s.get("disposition", {}).get("attached_pic") != 1), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    width, height = (video.get("width"), video.get("height")) if video else (None, None)
+    if video and _rotation(video) in (90, 270):  # phone filmed upright: stored landscape + a rotate flag
+        width, height = height, width               # ffmpeg applies the flag when decoding, so report what it shows
     return ProbeResult(
         duration=duration,
         has_audio=audio is not None,
         has_video=video is not None,
-        width=video.get("width") if video else None,
-        height=video.get("height") if video else None,
+        width=width,
+        height=height,
+        fps=(_rate(video.get("avg_frame_rate")) or _rate(video.get("r_frame_rate"))) if video else None,
     )
 
 

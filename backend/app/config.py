@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     whisper_compute_gpu: str = "int8_float16"
     whisper_model_cpu: str = "small"
     whisper_compute_cpu: str = "int8"
-    whisper_language: str = "hi"  # Hinglish -> Devanagari transcript; Roman comes from transliteration
+    whisper_language: str = "auto"  # auto: English if clearly English, else Hindi (covers Hinglish). Or hi / en
     whisper_beam_size: int = 5
 
     # Ollama (local only)
@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     # CREATE mode
     max_visuals: int = 5
     max_voice_seconds: int = 90
+
+    # Per-user limits (one shared GPU)
+    max_uploads_per_day: int = 3
+    max_active_jobs: int = 1
     kokoro_model_path: Path = Path(r"D:\models\kokoro\kokoro-v1.0.onnx")
     kokoro_voices_path: Path = Path(r"D:\models\kokoro\voices-v1.0.bin")
     kokoro_voice: str = "hf_alpha"  # Kokoro Hindi female voice

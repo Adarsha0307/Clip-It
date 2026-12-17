@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from . import admin, auth, clips, create, health, jobs
 from .config import apply_runtime_dirs, check_secrets, get_settings
 from .db import init_db
+from .hardening import HardeningMiddleware
 
 
 @asynccontextmanager
@@ -15,7 +16,11 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Clip It", lifespan=lifespan)
+_dev = get_settings().app_env == "dev"
+# interactive API docs only in dev: in production they would map the whole API for anyone
+app = FastAPI(title="Clip It", lifespan=lifespan, docs_url="/docs" if _dev else None,
+              redoc_url="/redoc" if _dev else None, openapi_url="/openapi.json" if _dev else None)
+app.add_middleware(HardeningMiddleware)
 app.include_router(auth.router)
 app.include_router(jobs.router)
 app.include_router(clips.router)

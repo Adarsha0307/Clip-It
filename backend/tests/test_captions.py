@@ -115,3 +115,11 @@ def test_words_from_transcript_skips_empty():
 def test_empty_words_gives_valid_ass_without_events():
     ass = build_ass([])
     assert "[Events]" in ass and not _dialogues(ass)
+
+
+def test_hyphen_split_numbers_join_without_spaces():
+    """Bug: Whisper splits '50-30-20' into '50', '-30', '-20' and captions showed '50 -30 -20'."""
+    ds = _dialogues(build_ass([Word("Yeh", 0, 0.2), Word("50", 0.2, 0.4), Word("-30", 0.4, 0.6), Word("-20", 0.6, 0.8)]))
+    assert len(ds) == 4  # still one caption event per word: timing unchanged
+    plain = re.sub(r"\{[^}]*\}", "", ds[0].split(",,0,0,0,,", 1)[1])  # text after the fixed style fields
+    assert plain == "Yeh 50-30-20"

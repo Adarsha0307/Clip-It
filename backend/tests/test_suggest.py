@@ -230,3 +230,33 @@ def test_ollama_http_error_counts_as_a_retryable_attempt(monkeypatch):
 
     monkeypatch.setattr(llm, "_post", flaky)
     assert llm.chat_json("s", "u", lambda o: o["ok"]) == 1 and len(calls) == 2
+
+
+def _punctuated(lines):
+    """Transcript from (text, start) lines; words 0.3 s apart, punctuation kept on the words."""
+    segs = []
+    for i, (text, t) in enumerate(lines):
+        words = [{"w": w, "start": round(t + k * 0.3, 2), "end": round(t + k * 0.3 + 0.25, 2)} for k, w in enumerate(text.split())]
+        segs.append({"id": i, "start": words[0]["start"], "end": words[-1]["end"], "text": text, "words": words})
+    return {"segments": segs}
+
+
+def test_clip_start_moves_from_mid_sentence_to_sentence_start():
+    """Bug: a clip opened on 'the shh button? None. Okay...' - the tail of the previous sentence - because
+    Whisper's line breaks fall mid-sentence. Starts now move to the nearest real sentence start."""
+    lines = [("So I asked her what about the shh", 0.0), ("button? None. Okay, it's off.", 2.5),
+             ("Scenario one, your phone is in another room.", 5.0)]
+    lines += [(f"This is sentence number {i} and it keeps going.", 8.0 + i * 3.0) for i in range(30)]
+    ws = suggest.flat_words(_punctuated(lines))
+    seg1_start = next(i for i, w in enumerate(ws) if w.text == "button?")
+    a, b = suggest.fit_window(ws, seg1_start, seg1_start + 60)
+    assert ws[a].text == "None."  # first real sentence start after the tail 'button?'
+    assert ws[b].sent_end and suggest.MIN_LEN <= ws[b].end - ws[a].start <= suggest.MAX_LEN
+
+
+def test_unpunctuated_transcripts_still_use_line_starts():
+    t = synth_transcript(200)  # no punctuation at all (typical Hindi output)
+    ws = suggest.flat_words(t)
+    starts = {s["words"][0]["start"] for s in t["segments"]}
+    assert all(ws[i].start in starts for i in range(len(ws)) if ws[i].sent_start)
+    assert sum(w.sent_start for w in ws) == len(t["segments"])
