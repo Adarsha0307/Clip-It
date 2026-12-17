@@ -256,7 +256,7 @@ AGENTS.md         project rules and fixed decisions
 | Phase | State |
 |---|---|
 | 0–5: setup, auth, transcription, render engine, Clip API, Create API, frontend | Done |
-| 6: admin | Done (billing postponed) |
+| 6: admin | Done (billing: yet to set up) |
 | 7: hardening | Done |
 | 8: free deploy (frontend served by FastAPI, Cloudflare quick tunnel) | Planned |
 
