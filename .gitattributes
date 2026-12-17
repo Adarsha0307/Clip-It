@@ -1,0 +1,17 @@
+# Store text files with LF line endings in the repository; Git converts them for each checkout.
+* text=auto
+
+# PowerShell scripts keep Windows line endings
+*.ps1 text eol=crlf
+
+# Never touch binary files
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.mp4 binary
+*.mp3 binary
+*.wav binary
+*.onnx binary
+*.bin binary
