@@ -21,11 +21,11 @@ const FRAMING_OPTIONS: { value: Framing; label: string }[] = [
 
 function NumberBox({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   return (
-    <label className="flex flex-col text-xs font-medium text-slate-600">
+    <label className="flex flex-col text-xs font-medium text-muted">
       {label}
       <input type="number" step={0.1} min={0} value={Number(value.toFixed(2))}
         onChange={(e) => onChange(Math.max(0, Number(e.target.value)))}
-        className="mt-1 w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-base text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20" />
+        className="mt-1 w-24 rounded-lg border border-line-strong px-2 py-1.5 text-base text-fg focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25" />
     </label>
   );
 }
@@ -37,32 +37,32 @@ function ClipCard({ clip, index, duration, landscape, onChange, onPreview, onRem
   const len = clip.end - clip.start;
   const err = len < MIN_LEN || len > MAX_LEN ? `Must be ${MIN_LEN}-${MAX_LEN} s (now ${len.toFixed(1)} s)` : clip.end > duration + 0.5 ? "Ends after the video" : null;
   return (
-    <div className={`rounded-2xl border p-4 transition-colors duration-200 ${clip.include ? "border-brand-300 bg-white" : "border-slate-200 bg-slate-50"}`}>
+    <div className={`rounded-2xl border p-4 transition-colors duration-200 ${clip.include ? "border-brand-500/40 bg-surface" : "border-line bg-raised"}`}>
       <div className="flex items-start gap-3">
         <input type="checkbox" checked={clip.include} onChange={(e) => onChange({ ...clip, include: e.target.checked })}
-          className="mt-2 h-5 w-5 shrink-0 accent-brand-600" aria-label={`Include clip ${index + 1}`} />
+          className="mt-2 h-5 w-5 shrink-0 accent-brand-500" aria-label={`Include clip ${index + 1}`} />
         <div className="min-w-0 flex-1 space-y-3">
           <label className="block">
             <span className="sr-only">Clip {index + 1} title</span>
             <input value={clip.title} maxLength={80} onChange={(e) => onChange({ ...clip, title: e.target.value })} placeholder={`Clip ${index + 1}`}
-              className="w-full rounded-lg border border-transparent px-1 py-1 font-semibold text-slate-900 hover:border-slate-200 focus:border-brand-600 focus:outline-none" />
+              className="w-full rounded-lg border border-transparent px-1 py-1 font-semibold text-fg hover:border-line focus:border-brand-500 focus:outline-none" />
           </label>
-          {clip.reason && <p className="text-sm text-slate-600">{clip.reason}</p>}
+          {clip.reason && <p className="text-sm text-muted">{clip.reason}</p>}
           <div className="flex flex-wrap items-end gap-3">
             <NumberBox label="Start (s)" value={clip.start} onChange={(v) => onChange({ ...clip, start: v })} />
             <NumberBox label="End (s)" value={clip.end} onChange={(v) => onChange({ ...clip, end: v })} />
-            <span className={`pb-2 text-sm font-medium ${err ? "text-red-700" : "text-slate-700"}`}>{len.toFixed(1)} s</span>
+            <span className={`pb-2 text-sm font-medium ${err ? "text-red-400" : "text-zinc-300"}`}>{len.toFixed(1)} s</span>
           </div>
-          {err && <p className="text-sm text-red-700">{err}</p>}
+          {err && <p className="text-sm text-red-400">{err}</p>}
           {landscape && (
             // portrait sources already fill the screen; only wide ones need a choice
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-slate-600">Framing</span>
+                <span className="text-xs font-medium text-muted">Framing</span>
                 <Segmented label={`Clip ${index + 1} framing`} value={clip.framing} onChange={(f) => onChange({ ...clip, framing: f })}
                   options={FRAMING_OPTIONS} />
               </div>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-subtle">
                 {clip.framing === "fit" ? "Whole picture, blurred background above and below." : "Fills the screen: keeps the yellow box on the player."}
               </p>
             </div>
@@ -142,7 +142,7 @@ export function ClipJob({ id }: { id: number }) {
   };
 
   if (jobError) return <Alert>{jobError}</Alert>;
-  if (!job) return <div className="flex justify-center py-20 text-slate-500"><Spinner className="h-6 w-6" /></div>;
+  if (!job) return <div className="flex justify-center py-20 text-subtle"><Spinner className="h-6 w-6" /></div>;
   if (job.kind !== "transcribe") return <Alert>This job is not a video upload.</Alert>;
 
   return (
@@ -154,7 +154,7 @@ export function ClipJob({ id }: { id: number }) {
       {active(job.status) && (
         <Card>
           <ProgressBar value={job.progress} label={job.status === "queued" ? "Waiting for the worker" : "Transcribing (Hindi speech to text, on our GPU)"} />
-          <p className="mt-3 text-sm text-slate-600">You can leave this page. The job keeps running and shows up on your dashboard.</p>
+          <p className="mt-3 text-sm text-muted">You can leave this page. The job keeps running and shows up on your dashboard.</p>
         </Card>
       )}
       {done && job.still_video && (
@@ -170,7 +170,7 @@ export function ClipJob({ id }: { id: number }) {
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <div className="lg:sticky lg:top-28">
             <RangePlayer ref={player} src={`/jobs/${id}/source`} crop={playerCrop} />
-            <p className="mt-2 text-sm text-slate-600">Click a time in the transcript or "Preview" on a clip to play just that part.</p>
+            <p className="mt-2 text-sm text-muted">Click a time in the transcript or "Preview" on a clip to play just that part.</p>
           </div>
           <div className="space-y-6">
             <Card>
@@ -178,10 +178,10 @@ export function ClipJob({ id }: { id: number }) {
                 right={<Button onClick={runSuggest} loading={suggest.busy} icon="sparkles" variant={clips.length ? "secondary" : "primary"}>
                   {clips.length ? "Suggest again" : "Suggest clips"}
                 </Button>} />
-              {suggest.busy && <p className="mb-3 text-sm text-slate-600">The local AI is reading your transcript. This takes 10-60 seconds.</p>}
+              {suggest.busy && <p className="mb-3 text-sm text-muted">The local AI is reading your transcript. This takes 10-60 seconds.</p>}
               {suggest.error && <div className="mb-3"><Alert>{suggest.error}</Alert></div>}
               {sugMeta && (
-                <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+                <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted">
                   <Badge tone={sugMeta.method === "heuristic" ? "slate" : "brand"}>
                     {sugMeta.method === "llm" ? "Picked by AI" : sugMeta.method === "llm+heuristic" ? "AI + speech analysis" : "Speech analysis"}
                   </Badge>
@@ -203,12 +203,12 @@ export function ClipJob({ id }: { id: number }) {
               </div>
               <Button variant="ghost" icon="plus" onClick={addClip} className="mt-3">Add clip at player position</Button>
 
-              <div className="mt-6 space-y-3 border-t border-slate-200 pt-5">
+              <div className="mt-6 space-y-3 border-t border-line pt-5">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-sm font-medium text-slate-800">Captions</span>
+                  <span className="text-sm font-medium text-fg">Captions</span>
                   {isEnglish ? (
                     // nothing to transliterate in an English transcript: captions are exactly what was said
-                    <span className="text-sm text-slate-600">English, as spoken</span>
+                    <span className="text-sm text-muted">English, as spoken</span>
                   ) : (
                     <Segmented label="Caption script" value={caption} onChange={setCaption}
                       options={[{ value: "original", label: "Original (Devanagari)" }, { value: "roman", label: "Roman Hinglish" }]} />
@@ -219,7 +219,7 @@ export function ClipJob({ id }: { id: number }) {
                 <Button onClick={startRender} loading={render.busy} disabled={chosen.length === 0 || chosen.length > 3 || invalid} icon="film" className="w-full sm:w-auto">
                   Render {chosen.length || ""} clip{chosen.length === 1 ? "" : "s"}
                 </Button>
-                <p className="text-sm text-slate-600">Rendering is included in the credits you already used for this video.</p>
+                <p className="text-sm text-muted">Rendering is included in the credits you already used for this video.</p>
               </div>
             </Card>
             {transcript ? (

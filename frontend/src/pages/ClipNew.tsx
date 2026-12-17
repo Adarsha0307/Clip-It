@@ -45,12 +45,12 @@ export function ClipNew() {
           <div className="space-y-3 py-6">
             <p className="truncate font-medium">{name}</p>
             <ProgressBar value={pct} label={pct < 100 ? "Uploading" : "Checking the video"} />
-            <p className="text-sm text-slate-600">Keep this tab open until the upload finishes.</p>
+            <p className="text-sm text-muted">Keep this tab open until the upload finishes.</p>
           </div>
         )}
         {error && <div className="mt-4"><Alert>{error}</Alert></div>}
       </Card>
-      <ul className="mt-6 space-y-2 text-sm text-slate-600">
+      <ul className="mt-6 space-y-2 text-sm text-muted">
         <li>The video needs an audio track. We check it before using any credits.</li>
         <li>Credits are only used once the transcript is ready.</li>
         <li>Your files are deleted after 48 hours.</li>

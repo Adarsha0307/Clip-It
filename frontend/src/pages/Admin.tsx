@@ -29,10 +29,10 @@ interface Invite { code: string; created_at: string; used_at: string | null; use
 
 function Stat({ label, value, sub }: { label: string; value: number | string; sub?: string }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4">
-      <p className="text-sm text-slate-600">{label}</p>
+    <div className="rounded-2xl border border-line bg-surface p-4">
+      <p className="text-sm text-muted">{label}</p>
       <p className="mt-1 font-display text-2xl">{value}</p>
-      {sub && <p className="text-xs text-slate-500">{sub}</p>}
+      {sub && <p className="text-xs text-subtle">{sub}</p>}
     </div>
   );
 }
@@ -72,35 +72,35 @@ function Invites({ onChange }: { onChange: () => void }) {
     <Card>
       <SectionTitle title="Invite codes" hint="Each code works for one signup." />
       <form onSubmit={create} className="flex flex-wrap items-end gap-3">
-        <label className="text-sm font-medium text-slate-800">
+        <label className="text-sm font-medium text-fg">
           How many
           <input type="number" min={1} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))}
-            className="mt-1 block w-24 rounded-xl border border-slate-300 px-3 py-2 text-base focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20" />
+            className="mt-1 block w-24 rounded-xl border border-line-strong px-3 py-2 text-base focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25" />
         </label>
         <Button type="submit" loading={busy} icon="plus">Create codes</Button>
       </form>
       {error && <div className="mt-3"><Alert>{error}</Alert></div>}
       {fresh.length > 0 && (
-        <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+        <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-emerald-900">New codes</p>
+            <p className="text-sm font-semibold text-emerald-200">New codes</p>
             <Button variant="secondary" onClick={() => copy(fresh.join("\n"))}>{copied === fresh.join("\n") ? "Copied" : "Copy all"}</Button>
           </div>
-          <p className="mt-2 break-all font-mono text-sm text-emerald-950">{fresh.join("  ")}</p>
+          <p className="mt-2 break-all font-mono text-sm text-emerald-100">{fresh.join("  ")}</p>
         </div>
       )}
       <div className="mt-5">
         {!list ? <Spinner /> : unused.length === 0 ? (
-          <p className="text-sm text-slate-600">No unused codes.</p>
+          <p className="text-sm text-muted">No unused codes.</p>
         ) : (
-          <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+          <ul className="divide-y divide-line rounded-xl border border-line">
             {unused.map((i) => (
               <li key={i.code} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-                <code className="font-mono text-sm text-slate-900">{i.code}</code>
-                <span className="text-xs text-slate-500">{fmtDate(i.created_at)}</span>
+                <code className="font-mono text-sm text-fg">{i.code}</code>
+                <span className="text-xs text-subtle">{fmtDate(i.created_at)}</span>
                 <span className="ml-auto flex gap-1">
-                  <button onClick={() => copy(i.code)} className="rounded-lg px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-100">{copied === i.code ? "Copied" : "Copy"}</button>
-                  <button onClick={() => revoke(i.code)} aria-label={`Revoke ${i.code}`} className="rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-700">
+                  <button onClick={() => copy(i.code)} className="rounded-lg px-2.5 py-2 text-sm text-zinc-300 hover:bg-raised">{copied === i.code ? "Copied" : "Copy"}</button>
+                  <button onClick={() => revoke(i.code)} aria-label={`Revoke ${i.code}`} className="rounded-lg p-2 text-subtle hover:bg-red-500/10 hover:text-red-400">
                     <Icon name="trash" className="h-4 w-4" />
                   </button>
                 </span>
@@ -110,8 +110,8 @@ function Invites({ onChange }: { onChange: () => void }) {
         )}
         {used.length > 0 && (
           <details className="mt-3 text-sm">
-            <summary className="text-slate-700">Used codes ({used.length})</summary>
-            <ul className="mt-2 space-y-1 text-slate-600">
+            <summary className="text-zinc-300">Used codes ({used.length})</summary>
+            <ul className="mt-2 space-y-1 text-muted">
               {used.map((i) => <li key={i.code}><code className="font-mono">{i.code}</code> · {i.used_by_email} · {i.used_at && fmtDate(i.used_at)}</li>)}
             </ul>
           </details>
@@ -148,46 +148,46 @@ function UserRow({ u, onGranted }: { u: AdminUser; onGranted: () => void }) {
   return (
     <li>
       <button onClick={() => setOpen(!open)} aria-expanded={open}
-        className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left transition-colors duration-200 hover:bg-slate-50">
+        className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left transition-colors duration-200 hover:bg-raised">
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2 font-medium text-slate-900">
+          <span className="flex items-center gap-2 font-medium text-fg">
             <span className="truncate">{u.email}</span>{u.is_admin && <Badge tone="brand">Admin</Badge>}
           </span>
-          <span className="text-sm text-slate-600">
+          <span className="text-sm text-muted">
             #{u.id} · joined {fmtDate(u.created_at)} · {u.jobs} job{u.jobs === 1 ? "" : "s"}{u.active_jobs ? ` (${u.active_jobs} active)` : ""}
           </span>
         </span>
         <span className="text-right">
           <span className="block font-display text-lg">{u.credits}</span>
-          <span className="text-xs text-slate-500">credits{u.credits !== u.credits_available ? ` (${u.credits_available} free)` : ""}</span>
+          <span className="text-xs text-subtle">credits{u.credits !== u.credits_available ? ` (${u.credits_available} free)` : ""}</span>
         </span>
       </button>
       {open && (
-        <div className="space-y-4 border-t border-slate-100 bg-slate-50 px-4 py-4">
+        <div className="space-y-4 border-t border-line bg-raised px-4 py-4">
           <form onSubmit={grant} className="flex flex-wrap items-end gap-3">
-            <label className="text-sm font-medium text-slate-800">
+            <label className="text-sm font-medium text-fg">
               Credits (+ add, - remove)
               <input type="number" min={-10000} max={10000} value={delta} onChange={(e) => setDelta(Number(e.target.value))}
-                className="mt-1 block w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-base focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20" />
+                className="mt-1 block w-32 rounded-xl border border-line-strong bg-surface px-3 py-2 text-base focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25" />
             </label>
-            <label className="min-w-48 flex-1 text-sm font-medium text-slate-800">
+            <label className="min-w-48 flex-1 text-sm font-medium text-fg">
               Reason
               <input required minLength={3} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. beta tester bonus"
-                className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20" />
+                className="mt-1 block w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-base focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25" />
             </label>
             <Button type="submit" loading={busy} disabled={delta === 0} icon="coins">{delta < 0 ? "Remove" : "Grant"}</Button>
           </form>
           {error && <Alert>{error}</Alert>}
           <div>
-            <p className="mb-2 text-sm font-semibold text-slate-800">Credit history</p>
+            <p className="mb-2 text-sm font-semibold text-fg">Credit history</p>
             {!ledger ? <Spinner /> : (
               <ul className="space-y-1 text-sm">
                 {ledger.map((l) => (
                   <li key={l.id} className="flex flex-wrap gap-x-3">
-                    <span className={`w-14 font-mono font-semibold ${l.delta < 0 ? "text-red-700" : "text-emerald-700"}`}>{l.delta > 0 ? "+" : ""}{l.delta}</span>
-                    <span className="text-slate-800">{l.reason === "job" ? `job #${l.job_id}` : l.reason.replace("_", " ")}</span>
-                    {l.note && <span className="text-slate-600">{l.note}</span>}
-                    <span className="ml-auto text-slate-500">{fmtDate(l.created_at)}</span>
+                    <span className={`w-14 font-mono font-semibold ${l.delta < 0 ? "text-red-400" : "text-emerald-400"}`}>{l.delta > 0 ? "+" : ""}{l.delta}</span>
+                    <span className="text-fg">{l.reason === "job" ? `job #${l.job_id}` : l.reason.replace("_", " ")}</span>
+                    {l.note && <span className="text-muted">{l.note}</span>}
+                    <span className="ml-auto text-subtle">{fmtDate(l.created_at)}</span>
                   </li>
                 ))}
               </ul>
@@ -215,10 +215,10 @@ function Users({ version, onChange }: { version: number; onChange: () => void })
       <SectionTitle title="Users" hint="Click a user to grant credits or see their credit history." />
       <label htmlFor="userq" className="sr-only">Search users by email</label>
       <input id="userq" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email"
-        className="mb-4 block w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20" />
+        className="mb-4 block w-full rounded-xl border border-line-strong px-3 py-2.5 text-base focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25" />
       {error && <Alert>{error}</Alert>}
       {!users ? <Spinner /> : users.length === 0 ? <EmptyState icon="search" title="No users found" /> : (
-        <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
           {users.map((u) => <UserRow key={u.id} u={u} onGranted={onChange} />)}
         </ul>
       )}
@@ -242,16 +242,16 @@ function Jobs({ version }: { version: number }) {
         right={<Segmented label="Job status filter" value={filter} onChange={setFilter}
           options={[{ value: "all", label: "All" }, { value: "running", label: "Running" }, { value: "queued", label: "Queued" }, { value: "failed", label: "Failed" }]} />} />
       {!jobs ? <Spinner /> : jobs.length === 0 ? <EmptyState icon="film" title="No jobs" /> : (
-        <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200">
+        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
           {jobs.map((j) => (
             <li key={j.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
               <Badge tone={j.mode === "clip" ? "brand" : "accent"}>{j.mode}</Badge>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-slate-900">#{j.id} {j.source_name || j.kind}</p>
-                <p className="text-sm text-slate-600">
+                <p className="truncate font-medium text-fg">#{j.id} {j.source_name || j.kind}</p>
+                <p className="text-sm text-muted">
                   {j.kind} · {j.email}{j.duration ? ` · ${fmtDuration(j.duration)}` : ""}{j.credits ? ` · ${j.credits} cr` : ""} · {fmtDate(j.created_at)}
                 </p>
-                {j.error && <p className="text-sm text-red-700">{j.error}</p>}
+                {j.error && <p className="text-sm text-red-400">{j.error}</p>}
               </div>
               <StatusBadge status={j.status} />
             </li>

@@ -43,7 +43,7 @@ export function TranscriptEditor({ endpoint, transcript, onSaved, onSeek, title 
       <SectionTitle step={step} title={title} hint={hint}
         right={
           <div className="flex items-center gap-2">
-            {saved && !dirty && <span className="flex items-center gap-1 text-sm text-emerald-700"><Icon name="check" className="h-4 w-4" />Saved</span>}
+            {saved && !dirty && <span className="flex items-center gap-1 text-sm text-emerald-400"><Icon name="check" className="h-4 w-4" />Saved</span>}
             <Button onClick={save} disabled={!dirty || Object.keys(problems).length > 0} loading={busy} variant="secondary">Save changes</Button>
           </div>
         } />
@@ -56,7 +56,7 @@ export function TranscriptEditor({ endpoint, transcript, onSaved, onSeek, title 
           return (
             <li key={s.id} className="flex gap-2">
               <button type="button" onClick={() => onSeek?.(s)} title={onSeek ? "Play this line" : undefined} disabled={!onSeek}
-                className="mt-1 h-9 shrink-0 rounded-lg px-2 font-mono text-xs text-slate-600 hover:bg-brand-50 hover:text-brand-700 disabled:hover:bg-transparent">
+                className="mt-1 h-9 shrink-0 rounded-lg px-2 font-mono text-xs text-muted hover:bg-brand-500/10 hover:text-brand-300 disabled:hover:bg-transparent">
                 {fmtTime(s.start)}
               </button>
               <div className="flex-1">
@@ -74,8 +74,8 @@ export function TranscriptEditor({ endpoint, transcript, onSaved, onSeek, title 
                     });
                   }}
                   className={`block w-full resize-y rounded-lg border px-2.5 py-1.5 text-base leading-snug focus:outline-none focus:ring-2 ${
-                    problem ? "border-red-400 focus:ring-red-200" : edits[s.id] !== undefined ? "border-brand-400 bg-brand-50/40 focus:ring-brand-600/20" : "border-transparent hover:border-slate-200 focus:border-brand-600 focus:ring-brand-600/20"}`} />
-                {problem && <p className="mt-1 text-sm text-red-700">{problem}</p>}
+                    problem ? "border-red-500/60 focus:ring-red-500/30" : edits[s.id] !== undefined ? "border-brand-500/60 bg-brand-500/5 focus:ring-brand-500/25" : "border-transparent hover:border-line focus:border-brand-500 focus:ring-brand-500/25"}`} />
+                {problem && <p className="mt-1 text-sm text-red-400">{problem}</p>}
               </div>
             </li>
           );

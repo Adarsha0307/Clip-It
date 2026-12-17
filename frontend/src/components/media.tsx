@@ -21,11 +21,11 @@ export function FileDrop({ accept, label, hint, onFile, disabled }: {
       onDragLeave={() => setOver(false)}
       onDrop={drop}
       className={`flex min-h-36 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-8 text-center transition-colors duration-200 ${
-        disabled ? "cursor-not-allowed border-slate-200 bg-slate-50 opacity-60" : over ? "border-brand-600 bg-brand-50" : "border-slate-300 bg-white hover:border-brand-500 hover:bg-brand-50/50"}`}
+        disabled ? "cursor-not-allowed border-line bg-raised opacity-60" : over ? "border-brand-500 bg-brand-500/10" : "border-line-strong bg-surface hover:border-brand-500 hover:bg-brand-500/10"}`}
     >
-      <Icon name="upload" className="h-8 w-8 text-brand-600" />
-      <span className="font-semibold text-slate-900">{label}</span>
-      {hint && <span className="text-sm text-slate-600">{hint}</span>}
+      <Icon name="upload" className="h-8 w-8 text-brand-400" />
+      <span className="font-semibold text-fg">{label}</span>
+      {hint && <span className="text-sm text-muted">{hint}</span>}
       <input type="file" accept={accept} className="sr-only" disabled={disabled}
              onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
     </label>
@@ -69,7 +69,7 @@ export const RangePlayer = forwardRef<RangePlayerHandle, { src: string; classNam
     currentTime: () => video.current?.currentTime ?? 0,
   }));
   if (failed) {
-    return <div className={`flex aspect-video items-center justify-center rounded-2xl bg-slate-100 p-4 text-center text-sm text-slate-600 ${className}`}>
+    return <div className={`flex aspect-video items-center justify-center rounded-2xl bg-raised p-4 text-center text-sm text-muted ${className}`}>
       Preview unavailable (the source file may have been deleted after 48 hours).
     </div>;
   }
@@ -102,7 +102,7 @@ export const RangePlayer = forwardRef<RangePlayerHandle, { src: string; classNam
       <div aria-hidden="true" className="pointer-events-none absolute rounded-md border-2 border-yellow-300 transition-all duration-200"
         style={{ left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%`,
                  boxShadow: "0 0 0 9999px rgba(0,0,0,0.55)" }}>
-        <span className="absolute left-1 top-1 rounded bg-yellow-300 px-1.5 text-[11px] font-bold text-slate-900">9:16</span>
+        <span className="absolute left-1 top-1 rounded bg-yellow-300 px-1.5 text-[11px] font-bold text-zinc-950">9:16</span>
       </div>
     )}
     </div>
@@ -112,12 +112,12 @@ export const RangePlayer = forwardRef<RangePlayerHandle, { src: string; classNam
 /** A finished vertical Short with preview + download (served via the media cookie). */
 export function ShortResult({ url, title, sub, size }: { url: string; title: string; sub?: string; size?: number }) {
   return (
-    <figure className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white">
+    <figure className="flex flex-col overflow-hidden rounded-2xl border border-line bg-surface">
       <video src={`${url}?download=false`} controls playsInline preload="metadata" className="aspect-[9/16] w-full bg-black" aria-label={`Preview: ${title}`} />
       <figcaption className="flex flex-1 flex-col gap-3 p-3">
         <div>
-          <p className="line-clamp-2 font-semibold text-slate-900">{title}</p>
-          {(sub || size) && <p className="text-xs text-slate-600">{[sub, fmtBytes(size)].filter(Boolean).join(" · ")}</p>}
+          <p className="line-clamp-2 font-semibold text-fg">{title}</p>
+          {(sub || size) && <p className="text-xs text-muted">{[sub, fmtBytes(size)].filter(Boolean).join(" · ")}</p>}
         </div>
         <LinkButton href={url} variant="secondary" icon="download" className="mt-auto w-full">Download MP4</LinkButton>
       </figcaption>

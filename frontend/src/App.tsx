@@ -19,7 +19,7 @@ function Protected({ children }: { children: ReactNode }) {
     if (!loading && !loggedIn) navigate("/login");
   }, [loading, loggedIn]);
   if (!loggedIn) {
-    return <div className="flex justify-center py-20 text-slate-500"><Spinner className="h-6 w-6" /></div>;
+    return <div className="flex justify-center py-20 text-subtle"><Spinner className="h-6 w-6" /></div>;
   }
   return <>{children}</>;
 }
@@ -28,7 +28,7 @@ function NotFound() {
   return (
     <div className="py-20 text-center">
       <h1 className="text-2xl">Page not found</h1>
-      <a href="#/" className="mt-4 inline-block font-semibold text-brand-700 underline">Go home</a>
+      <a href="#/" className="mt-4 inline-block font-semibold text-brand-300 underline">Go home</a>
     </div>
   );
 }

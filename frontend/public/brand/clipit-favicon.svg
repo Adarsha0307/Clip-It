@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Clip It!"><title>Clip It!</title><defs><linearGradient id="cg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="128" y2="128"><stop offset="0" stop-color="#EC4899"/><stop offset="1" stop-color="#F97316"/></linearGradient></defs>
+  <rect width="128" height="128" rx="30" fill="url(#cg)"/>
+  <path d="M45,16 H79 L97,34 V100 A12,12 0 0 1 85,112 H45 A12,12 0 0 1 33,100 V28 A12,12 0 0 1 45,16 Z"
+        fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linejoin="round"/>
+  <path d="M54,46 L80,64 L54,82 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round"/></svg>

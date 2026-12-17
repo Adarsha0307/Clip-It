@@ -1,3 +1,5 @@
+<p align="center"><img src="frontend/public/brand/clipit-logo.svg" alt="Clip It! - Hinglish Shorts studio" width="460"></p>
+
 # Clip It!
 
 **A Hinglish YouTube Shorts studio that runs entirely on your own PC.** Turn long Hindi/Hinglish videos into
@@ -232,6 +234,7 @@ frontend/
   src/pages/      Landing, Auth, Dashboard, Clip, Create, Admin
   src/components/ shared UI, players, recorder, transcript editor
 AGENTS.md         project rules and fixed decisions
+tools/brand/      logo generator (make_logos.py); outputs in frontend/public/brand/
 ```
 
 ## Privacy and security

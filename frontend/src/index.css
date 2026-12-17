@@ -13,30 +13,51 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Nirmala UI", sans-serif;
   --font-display: "Noto Sans", ui-sans-serif, system-ui, sans-serif;
 
-  /* creator pink (primary) + engagement orange (accent); 600+ shades pass 4.5:1 on white */
+  /* Dark studio theme: near-black page, slightly lifted surfaces, hairline borders.
+     Text colours keep >= 4.5:1 on every surface (muted ~7:1, subtle ~5:1 on surface). */
+  --color-base: #08080b;
+  --color-surface: #111116;
+  --color-raised: #1b1b22;
+  --color-line: #26262e;
+  --color-line-strong: #383842;
+  --color-fg: #f4f4f6;
+  --color-muted: #a3a3ad;
+  --color-subtle: #8b8b96;
+
+  /* Brand (matches the logo): pink -> orange, caption yellow */
   --color-brand-50: #fdf2f8;
   --color-brand-100: #fce7f3;
   --color-brand-200: #fbcfe8;
+  --color-brand-300: #f9a8d4;
+  --color-brand-400: #f472b6;
   --color-brand-500: #ec4899;
   --color-brand-600: #db2777;
   --color-brand-700: #be185d;
   --color-brand-800: #9d174d;
+  --color-accent-400: #fb923c;
   --color-accent-500: #f97316;
   --color-accent-600: #ea580c;
+  --color-caption: #fde047;
 }
 
 @layer base {
+  :root {
+    color-scheme: dark; /* native date pickers, scrollbars, checkboxes follow the dark theme */
+  }
   html {
     -webkit-text-size-adjust: 100%;
   }
   body {
-    @apply bg-slate-50 font-sans text-base leading-relaxed text-slate-900 antialiased;
+    @apply bg-base font-sans text-base leading-relaxed text-fg antialiased;
   }
   h1, h2, h3 {
-    @apply font-display tracking-tight text-slate-900;
+    @apply font-display tracking-tight text-fg;
   }
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-brand-600;
+    @apply outline-2 outline-offset-2 outline-brand-400;
+  }
+  ::selection {
+    @apply bg-brand-500/40 text-white;
   }
   button, [role="button"], a, label[for], summary, select {
     cursor: pointer;
@@ -44,6 +65,49 @@
   button:disabled {
     cursor: not-allowed;
   }
+}
+
+@layer components {
+  /* Pink -> orange brand gradient (buttons, numbers, highlights) */
+  .bg-brand-gradient {
+    background-image: linear-gradient(100deg, var(--color-brand-500), var(--color-accent-500));
+  }
+  .text-brand-gradient {
+    background-image: linear-gradient(100deg, var(--color-brand-400), var(--color-accent-400));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  /* Soft coloured light, like the reference's glowing corners. Purely decorative. */
+  .glow {
+    position: absolute;
+    border-radius: 9999px;
+    filter: blur(90px);
+    pointer-events: none;
+  }
+  /* 1px gradient border around a dark card */
+  .gradient-border {
+    border: 1px solid transparent;
+    background:
+      linear-gradient(var(--color-surface), var(--color-surface)) padding-box,
+      linear-gradient(135deg, color-mix(in oklab, var(--color-brand-500) 70%, transparent),
+                      var(--color-line) 40%, var(--color-line) 60%,
+                      color-mix(in oklab, var(--color-accent-500) 70%, transparent)) border-box;
+  }
+  /* Caption look from the render engine: white text, black outline, active word yellow */
+  .caption-text {
+    color: #fff;
+    -webkit-text-stroke: 0;
+    text-shadow: 0 0 3px #000, 0 0 3px #000, 0 2px 0 #000, 0 -2px 0 #000, 2px 0 0 #000, -2px 0 0 #000;
+  }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0) rotate(var(--tilt, 0deg)); }
+  50% { transform: translateY(-10px) rotate(var(--tilt, 0deg)); }
+}
+.animate-float {
+  animation: float 6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

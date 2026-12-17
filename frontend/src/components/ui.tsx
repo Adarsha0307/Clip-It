@@ -7,18 +7,18 @@ import { Icon, type IconName } from "./icons";
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "accent";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-brand-600 text-white hover:bg-brand-700 disabled:bg-brand-600/50",
-  accent: "bg-accent-600 text-white hover:bg-accent-500 disabled:opacity-50",
-  secondary: "bg-white text-slate-900 border border-slate-300 hover:bg-slate-100 disabled:opacity-50",
-  ghost: "text-slate-700 hover:bg-slate-100 disabled:opacity-50",
-  danger: "bg-white text-red-700 border border-red-200 hover:bg-red-50 disabled:opacity-50",
+  primary: "bg-brand-gradient text-white shadow-lg shadow-brand-500/20 hover:brightness-110 disabled:opacity-50 disabled:shadow-none",
+  accent: "bg-accent-500 text-white hover:bg-accent-400 disabled:opacity-50",
+  secondary: "bg-raised text-fg border border-line-strong hover:border-subtle hover:bg-line disabled:opacity-50",
+  ghost: "text-zinc-300 hover:bg-raised hover:text-fg disabled:opacity-50",
+  danger: "bg-transparent text-red-400 border border-red-500/30 hover:bg-red-500/10 disabled:opacity-50",
 };
 
 export function Button({ variant = "primary", loading = false, icon, children, className = "", disabled, ...rest }:
   ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean; icon?: IconName }) {
   return (
     <button
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors duration-200 ${variants[variant]} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 py-2 text-sm font-semibold transition duration-200 ${variants[variant]} ${className}`}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       {...rest}
@@ -33,7 +33,7 @@ export function Button({ variant = "primary", loading = false, icon, children, c
 export function LinkButton({ href, variant = "primary", icon, children, className = "", ...rest }:
   { href: string; variant?: Variant; icon?: IconName; children: ReactNode; className?: string; download?: boolean | string; target?: string; rel?: string }) {
   return (
-    <a href={href} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors duration-200 ${variants[variant]} ${className}`} {...rest}>
+    <a href={href} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 py-2 text-sm font-semibold transition duration-200 ${variants[variant]} ${className}`} {...rest}>
       {icon && <Icon name={icon} className="h-4 w-4" />}
       {children}
     </a>
@@ -50,7 +50,7 @@ export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
 }
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 ${className}`}>{children}</section>;
+  return <section className={`rounded-3xl border border-line bg-surface p-5 sm:p-6 ${className}`}>{children}</section>;
 }
 
 export function SectionTitle({ step, title, hint, right }: { step?: number; title: string; hint?: ReactNode; right?: ReactNode }) {
@@ -59,11 +59,11 @@ export function SectionTitle({ step, title, hint, right }: { step?: number; titl
       <div>
         <h2 className="flex items-center gap-2 text-lg">
           {step !== undefined && (
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-sm text-brand-700">{step}</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-gradient text-sm text-white">{step}</span>
           )}
           {title}
         </h2>
-        {hint && <p className="mt-1 text-sm text-slate-600">{hint}</p>}
+        {hint && <p className="mt-1 text-sm text-muted">{hint}</p>}
       </div>
       {right}
     </div>
@@ -72,10 +72,10 @@ export function SectionTitle({ step, title, hint, right }: { step?: number; titl
 
 export function Alert({ kind = "error", children }: { kind?: "error" | "info" | "warning" | "success"; children: ReactNode }) {
   const styles = {
-    error: "border-red-200 bg-red-50 text-red-800",
-    info: "border-sky-200 bg-sky-50 text-sky-900",
-    warning: "border-amber-200 bg-amber-50 text-amber-900",
-    success: "border-emerald-200 bg-emerald-50 text-emerald-900",
+    error: "border-red-500/30 bg-red-500/10 text-red-300",
+    info: "border-sky-500/30 bg-sky-500/10 text-sky-200",
+    warning: "border-amber-500/30 bg-amber-500/10 text-amber-200",
+    success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200",
   }[kind];
   const icon: IconName = kind === "success" ? "check" : kind === "info" ? "sparkles" : "alert";
   return (
@@ -89,14 +89,14 @@ export function Alert({ kind = "error", children }: { kind?: "error" | "info" | 
 function FieldShell({ id, label, hint, error, children }: { id: string; label: string; hint?: ReactNode; error?: string | null; children: ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-medium text-slate-800">{label}</label>
+      <label htmlFor={id} className="block text-sm font-medium text-fg">{label}</label>
       {children}
-      {error ? <p className="text-sm text-red-700">{error}</p> : hint ? <p className="text-sm text-slate-600">{hint}</p> : null}
+      {error ? <p className="text-sm text-red-400">{error}</p> : hint ? <p className="text-sm text-muted">{hint}</p> : null}
     </div>
   );
 }
 
-const inputCls = "block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20";
+const inputCls = "block w-full rounded-xl border border-line-strong bg-raised px-3 py-2.5 text-base text-fg placeholder:text-subtle focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
 
 export function Input({ label, hint, error, ...rest }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode; error?: string | null }) {
   const id = useId();
@@ -116,19 +116,19 @@ export function Select({ label, hint, children, ...rest }: SelectHTMLAttributes<
 export function ProgressBar({ value, label }: { value: number; label?: string }) {
   return (
     <div>
-      {label && <div className="mb-1 flex justify-between text-sm text-slate-600"><span>{label}</span><span>{Math.round(value)}%</span></div>}
-      <div className="h-2.5 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
-        <div className="h-full rounded-full bg-brand-600 transition-[width] duration-300" style={{ width: `${Math.max(2, value)}%` }} />
+      {label && <div className="mb-1 flex justify-between text-sm text-muted"><span>{label}</span><span>{Math.round(value)}%</span></div>}
+      <div className="h-2.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+        <div className="h-full rounded-full bg-brand-gradient transition-[width] duration-300" style={{ width: `${Math.max(2, value)}%` }} />
       </div>
     </div>
   );
 }
 
 const statusStyle: Record<JobStatus, string> = {
-  queued: "bg-slate-100 text-slate-700",
-  running: "bg-sky-100 text-sky-800",
-  done: "bg-emerald-100 text-emerald-800",
-  failed: "bg-red-100 text-red-800",
+  queued: "bg-line text-zinc-300",
+  running: "bg-sky-500/15 text-sky-300",
+  done: "bg-emerald-500/15 text-emerald-300",
+  failed: "bg-red-500/15 text-red-300",
 };
 const statusText: Record<JobStatus, string> = { queued: "Queued", running: "Working", done: "Done", failed: "Failed" };
 
@@ -142,17 +142,17 @@ export function StatusBadge({ status }: { status: JobStatus }) {
 }
 
 export function Badge({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "brand" | "accent" }) {
-  const t = { slate: "bg-slate-100 text-slate-700", brand: "bg-brand-100 text-brand-800", accent: "bg-orange-100 text-orange-800" }[tone];
+  const t = { slate: "bg-line text-zinc-300", brand: "bg-brand-500/15 text-brand-300", accent: "bg-orange-500/15 text-orange-300" }[tone];
   return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${t}`}>{children}</span>;
 }
 
 /** Two-option toggle (e.g. caption script). */
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-xl border border-slate-300 bg-white p-1">
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-full border border-line-strong bg-raised p-1">
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
-          className={`min-h-9 rounded-lg px-3 text-sm font-semibold transition-colors duration-200 ${value === o.value ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
+          className={`min-h-9 rounded-full px-4 text-sm font-semibold transition-colors duration-200 ${value === o.value ? "bg-brand-gradient text-white" : "text-zinc-300 hover:bg-line"}`}>
           {o.label}
         </button>
       ))}
@@ -162,10 +162,10 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
 
 export function EmptyState({ icon, title, children }: { icon: IconName; title: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center rounded-2xl border border-dashed border-slate-300 px-6 py-10 text-center">
-      <Icon name={icon} className="h-8 w-8 text-slate-400" />
-      <p className="mt-3 font-semibold text-slate-800">{title}</p>
-      {children && <div className="mt-1 text-sm text-slate-600">{children}</div>}
+    <div className="flex flex-col items-center rounded-2xl border border-dashed border-line-strong px-6 py-10 text-center">
+      <Icon name={icon} className="h-8 w-8 text-subtle" />
+      <p className="mt-3 font-semibold text-fg">{title}</p>
+      {children && <div className="mt-1 text-sm text-muted">{children}</div>}
     </div>
   );
 }

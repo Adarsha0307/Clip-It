@@ -76,7 +76,7 @@ export function Recorder({ maxSeconds, script, onUse, busy }: {
   return (
     <div className="space-y-4">
       {script && state !== "recorded" && (
-        <div className="max-h-48 overflow-y-auto rounded-xl bg-slate-900 p-4 text-lg leading-relaxed text-white" aria-label="Script to read">
+        <div className="max-h-48 overflow-y-auto rounded-xl bg-raised p-4 text-lg leading-relaxed text-white" aria-label="Script to read">
           {script}
         </div>
       )}
@@ -89,14 +89,14 @@ export function Recorder({ maxSeconds, script, onUse, busy }: {
           <Button onClick={stop} icon="square" variant="danger">Stop</Button>
         )}
         {state === "recording" && (
-          <span className="flex items-center gap-2 font-mono text-sm text-red-700" aria-live="polite">
+          <span className="flex items-center gap-2 font-mono text-sm text-red-400" aria-live="polite">
             <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600" />
             {seconds}s / {maxSeconds}s
           </span>
         )}
       </div>
       {state === "recorded" && url && blob && (
-        <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+        <div className="space-y-3 rounded-xl border border-line p-4">
           <audio src={url} controls className="w-full" aria-label="Your recording" />
           <Button onClick={() => onUse(blob, `voice.${ext}`)} loading={busy} icon="check">Use this recording</Button>
         </div>
