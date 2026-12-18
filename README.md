@@ -10,7 +10,7 @@ captioned vertical clips, or turn a script into a finished Short in one click. N
 | **Clip** | Upload a long video → fix the transcript → pick or adjust 3 AI-suggested moments → download 1080x1920 clips with word-by-word captions (Devanagari or Roman Hinglish). |
 | **Create** | Paste a script (or type a topic) → AI voice, animated title graphics and captions are made automatically → edit anything → download the Short. |
 
-Users sign up with an invite code, get free credits, and see every job on one dashboard. An admin page manages
+Users sign up (an invite code is optional), get free credits, and see every job on one dashboard. An admin page manages
 users, credits and invite codes.
 
 ---
@@ -170,14 +170,15 @@ To stop, press **Ctrl+C** in each window.
 
 ## First login
 
-Sign-up needs an invite code. Create one from `<repo>\backend`:
+Sign up at http://localhost:5173 using the email you put in `ADMIN_EMAIL`. That account sees the **Admin**
+page, where you can give credits and create invite codes.
+
+Invite codes are optional: people can sign up without one (at most 3 accounts per visitor per day). To make the
+app invite-only again, set `INVITE_REQUIRED=true` in `backend\.env`. Codes can also be made from `<repo>\backend`:
 
 ```powershell
 .\venv\Scripts\python.exe scripts\create_invite.py 3
 ```
-
-Sign up at http://localhost:5173 with one of the codes, using the email you put in `ADMIN_EMAIL`. That account sees
-the **Admin** page, where you can create more invite codes and give credits.
 
 ## Credits
 

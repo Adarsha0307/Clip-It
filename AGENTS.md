@@ -9,7 +9,7 @@ A Hinglish Shorts studio with two modes:
 1. **CLIP**: upload a long Hindi/Hinglish video → review/edit transcript → accept/adjust 3 AI-suggested clips → download vertical 1080x1920 clips with burned-in word-by-word captions (Devanagari or Roman Hinglish).
 2. **CREATE**: enter a topic → AI-written Hinglish script (hook in first 3 s, 30–60 s) → edit → voice (own recording by default, Kokoro TTS optional) → visuals (own footage or Pexels stock) → captioned vertical Short with the same caption engine.
 
-Users sign up with an invite code, get free credits, buy credit packs, and see all jobs on one dashboard.
+Users sign up (invite code optional), get free credits, buy credit packs, and see all jobs on one dashboard.
 
 ## Zero-cost rule
 Every tool, library, model and service must be free and usable without a credit card. No paid APIs, no cloud AI APIs, no paid hosting. If something is not free: stop and ask.
@@ -29,7 +29,7 @@ Windows 11, RTX 3050 6 GB, 16 GB RAM, PowerShell. Python 3.11 (`py -3.11`), Node
 - Roman captions: transliterate Devanagari keeping per-word timestamps; word count must not change. Local LLM with rule-based fallback (ask before adding a library).
 - CREATE voice: user's own recording is default. Kokoro TTS optional; test Hindi quality and warn if poor.
 - Stock footage: Pexels API only (free key, `PEXELS_API_KEY`). Store each clip's attribution in the job; show "Video by <author> on Pexels" on the result page.
-- Auth: email/password, bcrypt, short-lived JWT, single-use invite codes, "I am 18 or older" checkbox at signup. Every resource checks ownership (wrong owner = **404**).
+- Auth: email/password, bcrypt, short-lived JWT, single-use invite codes (optional at signup since 2026-12-18, owner's decision; a typed code must be valid; `INVITE_REQUIRED=true` makes them mandatory again; code-less signups limited to 3 per visitor per day), "I am 18 or older" checkbox at signup. Every resource checks ownership (wrong owner = **404**).
 - Credits: CLIP = 1 credit per minute of source video; CREATE = 5 credits per rendered Short. 30 free credits on signup. **Credit ledger table** (never just a balance column). Packs: 100 credits Rs 199, 300 credits Rs 499 (config values). Deduct only on success.
 - Payments: Razorpay **TEST MODE** only. Server-side order creation, server-side signature verification, credits only after verification, idempotent webhook (replay never adds credits twice).
 - Hosting: FastAPI serves `frontend/dist` as static files on the same origin (one URL, no CORS in prod). Exposed via Cloudflare quick tunnel. No Vercel, no paid hosting, no domain.

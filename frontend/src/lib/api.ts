@@ -253,6 +253,7 @@ export interface PublicConfig {
   packs: { id: string; credits: number; price_inr: number }[];
   retention_hours: number;
   max_video_minutes: number;
+  invite_required: boolean;
   invite_request_url: string;
   demo_video_url: string;
 }

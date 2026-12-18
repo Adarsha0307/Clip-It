@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr("")  # required, >= 32 chars; the API refuses to start otherwise
     jwt_minutes: int = 60
     admin_email: str = ""
+    invite_required: bool = False  # False: sign-up works without a code (a code, if typed, must be valid)
     invite_request_url: str = ""  # landing page "request an invite" link; empty -> mailto ADMIN_EMAIL
     demo_video_url: str = ""      # landing page demo video; empty -> placeholder
 

@@ -58,6 +58,7 @@ def public_config():
                   {"id": "large", "credits": s.pack_large_credits, "price_inr": s.pack_large_price_inr}],
         "retention_hours": s.retention_hours,
         "max_video_minutes": s.max_video_minutes,
+        "invite_required": s.invite_required,
         "invite_request_url": invite,
         "demo_video_url": s.demo_video_url,
     }

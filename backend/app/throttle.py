@@ -60,6 +60,7 @@ class Throttle:
 login_by_email = Throttle(limit=8, window_s=15 * 60)    # one account being guessed
 login_by_ip = Throttle(limit=30, window_s=15 * 60)      # one visitor guessing many accounts
 signup_by_ip = Throttle(limit=10, window_s=60 * 60)     # invite-code guessing
+open_signup_by_ip = Throttle(limit=3, window_s=24 * 60 * 60)  # accounts made without a code (free-credit farming)
 
 
 def check(*pairs: tuple[Throttle, str]) -> None:

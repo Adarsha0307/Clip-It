@@ -122,8 +122,8 @@ export function Landing() {
             <ArrowPill href="#/dashboard" size="lg">Open your dashboard</ArrowPill>
           ) : (
             <>
-              <ArrowPill href="#/signup" size="lg">Sign up with an invite code</ArrowPill>
-              {cfg?.invite_request_url && <LinkButton href={cfg.invite_request_url} variant="secondary" className="min-h-13">Request an invite</LinkButton>}
+              <ArrowPill href="#/signup" size="lg">{cfg?.invite_required ? "Sign up with an invite code" : "Sign up free"}</ArrowPill>
+              {cfg?.invite_required && cfg.invite_request_url && <LinkButton href={cfg.invite_request_url} variant="secondary" className="min-h-13">Request an invite</LinkButton>}
             </>
           )}
         </div>

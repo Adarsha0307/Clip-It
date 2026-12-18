@@ -90,3 +90,41 @@ def test_admin_flag_from_admin_email(client, invite, monkeypatch):
     r = client.post("/auth/signup", json=_signup_body(invite(), "boss@test.local"))
     me = client.get("/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
     assert me["is_admin"] is True
+
+
+# --- invite code is optional (INVITE_REQUIRED=false by default) ---
+
+def test_signup_without_invite_code_works(client, db):
+    body = _signup_body("")
+    del body["invite_code"]  # field may be left out entirely
+    r = client.post("/auth/signup", json=body)
+    assert r.status_code == 201
+    me = client.get("/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
+    assert me["credits"] == 30
+    assert client.post("/auth/signup", json=_signup_body("   ", "blank@test.local")).status_code == 201
+
+
+def test_typed_invite_code_must_still_be_valid(client, invite, db):
+    assert client.post("/auth/signup", json=_signup_body("typo-code")).status_code == 400
+    code = invite()
+    assert client.post("/auth/signup", json=_signup_body(code)).status_code == 201
+    assert db.execute("SELECT used_by FROM invite_codes WHERE code=?", (code,)).fetchone()[0] is not None
+
+
+def test_invite_required_setting_restores_invite_only(client, invite, monkeypatch):
+    from app import config
+    monkeypatch.setenv("INVITE_REQUIRED", "true")
+    config.get_settings.cache_clear()
+    r = client.post("/auth/signup", json=_signup_body(""))
+    assert r.status_code == 400 and "required" in r.json()["detail"]
+    assert client.post("/auth/signup", json=_signup_body(invite(), "ok@test.local")).status_code == 201
+    assert client.get("/config/public").json()["invite_required"] is True
+
+
+def test_codeless_signups_are_limited_per_visitor(client, invite):
+    for i in range(3):
+        assert client.post("/auth/signup", json=_signup_body("", f"u{i}@test.local")).status_code == 201
+    r = client.post("/auth/signup", json=_signup_body("", "u9@test.local"))
+    assert r.status_code == 429
+    # a real invite code still works for the same visitor
+    assert client.post("/auth/signup", json=_signup_body(invite(), "inv@test.local")).status_code == 201
